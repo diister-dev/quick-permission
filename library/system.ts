@@ -453,8 +453,8 @@ export function createSystem<
               decide(model, row),
               read === undefined ? undefined : decide(read, row),
             ]);
-            const fields = rights ?? covered;
-            if (!covered.ok || !fields.ok) return denied();
+            if (!covered.ok || rights?.ok === false) return denied();
+            const fields = rights && "doc" in rights ? rights : covered;
             return "doc" in fields ? (fields.doc ?? doc) : doc;
           };
 

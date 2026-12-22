@@ -145,3 +145,19 @@ test("check: a list given as the input is reduced to the granted fields", async 
   assert(result.ok);
   assertEquals(result.input, [{ title: "New" }]);
 });
+
+test("project: a list grant keeps its field list when read projects nothing", async () => {
+  const files = permissions(pageEntity, "files", {
+    read: action(),
+    list: list("read"),
+  });
+  const ctx = createSystem({
+    permissions: [files],
+    providers: [
+      () => [files.grant("list", { on: [W1, ALL], fields: { title: true } })],
+    ],
+  }).context({ subject: { id: "account:ada" } });
+  const scope = await ctx.scope("files.list", W1);
+  assert(scope.ok);
+  assertEquals(await scope.project(pageRows[0]), { title: "Title of page:a1" });
+});
