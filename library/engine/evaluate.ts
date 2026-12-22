@@ -32,6 +32,7 @@ export type Decision =
       readonly grants: readonly string[];
       readonly alternatives: readonly Alternative[];
       readonly undecided: boolean;
+      readonly open: boolean;
       readonly unlistable: string | undefined;
       readonly doc?: unknown;
       readonly input?: unknown;
@@ -48,6 +49,7 @@ type Granted = {
   readonly ok: true;
   readonly alternative: Alternative;
   readonly undecided: boolean;
+  readonly open: boolean;
   readonly unlistable: string | undefined;
   readonly doc?: Shown;
   readonly input?: Shown;
@@ -271,6 +273,13 @@ export function createEvaluator(
         ...(through.length > 0 && { through }),
       },
       undecided,
+      open:
+        parts.length === 0 &&
+        through.length === 0 &&
+        ids.every(
+          (id, index) =>
+            index === subject?.depth || refs.covers(grant.on[index], id),
+        ),
       unlistable,
       ...(doc && { doc }),
       ...(input && { input }),
@@ -338,6 +347,7 @@ export function createEvaluator(
     const grants: string[] = [];
     const alternatives: Alternative[] = [];
     let undecided = false;
+    let open = false;
     let unlistable: string | undefined;
     let doc: Shown | undefined;
     let input: Shown | undefined;
@@ -370,6 +380,7 @@ export function createEvaluator(
       if (grant.id !== undefined) grants.push(grant.id);
       alternatives.push(verdict.alternative);
       undecided ||= verdict.undecided;
+      open ||= verdict.open;
       unlistable ??= verdict.unlistable;
       if (verdict.doc) doc = widened(doc, verdict.doc);
       if (verdict.input) input = widened(input, verdict.input);
@@ -389,6 +400,7 @@ export function createEvaluator(
       grants,
       alternatives,
       undecided,
+      open,
       unlistable,
       ...(doc && { doc: shown(doc) }),
       ...(input && { input: shown(input) }),

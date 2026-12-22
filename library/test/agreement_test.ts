@@ -114,3 +114,23 @@ test("scope: a partial target the convention cannot express is refused", async (
   assertEquals(await ctx.reach("notes.list"), "some");
   assertEquals((await ctx.check("notes.list", "note:a1")).ok, true);
 });
+
+test("reach: a grant on one parent does not reach every parent", async () => {
+  const pinned = [
+    pages.grant("read", { on: [W1, ALL] }),
+    pages.grant("create", { on: W1 }),
+  ];
+  const one = contextWith(...pinned);
+  assertEquals(await one.reach("pages.read"), "some");
+  assertEquals(await one.reach("pages.read", W1), "all");
+  assertEquals(await one.reach("pages.create"), "some");
+  assertEquals(await one.reach("pages.create", W1), "all");
+
+  const every = contextWith(
+    ...pinned,
+    pages.grant("read", { on: ALL }),
+    pages.grant("create", { on: ALL }),
+  );
+  assertEquals(await every.reach("pages.read"), "all");
+  assertEquals(await every.reach("pages.create"), "all");
+});

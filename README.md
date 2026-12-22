@@ -681,7 +681,8 @@ context for one check.
   a condition undecided or carries a per-document rule;
 - `"some"`: a grant passes, but only for part of the rows, or for rows the
   library cannot tell without loading them (a `test` condition with
-  `whenUnknown: "allow"`, a condition on a parent that was not named).
+  `whenUnknown: "allow"`, a condition on a parent that was not named, a grant
+  on one parent when the question names none).
 
 `scope(key, ...parentIds)` takes the concrete ids of the parents (none for a
 root entity) and works on keys that act on the document itself. It returns

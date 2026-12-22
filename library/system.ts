@@ -400,15 +400,11 @@ export function createSystem<
           const decision = await decide(model, requested);
           if (!decision.ok) return "none";
           if (requested.every(isConcrete)) return "all";
-          const open =
+          return decision.open &&
             !decision.undecided &&
-            decision.unlistable === undefined &&
-            planOf(decision.alternatives).alternatives.every(
-              (alternative) =>
-                alternative.where === undefined &&
-                alternative.through === undefined,
-            );
-          return open ? "all" : "some";
+            decision.unlistable === undefined
+            ? "all"
+            : "some";
         },
 
         async scope(key, ...parents) {
