@@ -328,6 +328,27 @@ test("delegation: malformed, unknown and reserved keys are refused", () => {
   );
 });
 
+test("delegation: a reserved key cannot travel inside a bundle", () => {
+  const { system, sets, organizer, expoBoundary } = setup();
+  const reserved = (key: string) => key === "expositions.participants.delete";
+  const asked = sets.expositions.grant("manage", { on: EXPO });
+  const refusal = system.delegation.refusal(organizer, asked, { reserved });
+  assertEquals(refusal?.code, "reserved");
+  assertEquals(
+    refusal?.reason,
+    '"expositions.manage" includes "expositions.participants.delete", which cannot be delegated',
+  );
+  assertEquals(expoBoundary.within(organizer, [asked], { reserved }).kept, []);
+  assertEquals(
+    system.delegation.refusal(
+      organizer,
+      sets.participants.grant("list", { on: [EXPO, ALL] }),
+      { reserved },
+    ),
+    null,
+  );
+});
+
 test("boundary: it is drawn around one concrete instance", () => {
   const { system, entities } = setup();
   assertThrows(() => system.boundary(entities.exposition));

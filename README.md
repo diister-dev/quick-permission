@@ -924,7 +924,7 @@ The refusal codes, in the order they are tested:
 | Code | Meaning |
 | --- | --- |
 | `invalid` | the asked grant is not a valid grant |
-| `reserved` | `reserved(key)` returned `true`: the key is never delegated |
+| `reserved` | `reserved(key)` returned `true` for the key, or for one its bundle expands to: it is never delegated |
 | `outside-boundary` | the grant, or one key its bundle expands to, is not bound to the boundary |
 | `not-held` | no held grant covers it |
 
