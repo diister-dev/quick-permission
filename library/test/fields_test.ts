@@ -143,3 +143,12 @@ test("fieldsProblem names the path of a string leaf", () => {
     "fields.a.b must be true or a nested selection",
   );
 });
+
+test("selectFields trims each item of a list given as the source", () => {
+  assertEquals(
+    selectFields([{ title: "a", role: "admin" }, [{ role: "admin" }]], {
+      title: true,
+    }),
+    [{ title: "a" }, [{}]],
+  );
+});

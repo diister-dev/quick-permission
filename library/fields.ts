@@ -24,6 +24,9 @@ export function selectFields(
   source: unknown,
   selection: FieldSelection,
 ): unknown {
+  if (Array.isArray(source)) {
+    return source.map((item) => selectFields(item, selection));
+  }
   if (!isRecord(source)) return source;
   const out: Record<string, unknown> = {};
   for (const [field, nested] of Object.entries(selection)) {

@@ -134,3 +134,14 @@ test("reach: a grant on one parent does not reach every parent", async () => {
   assertEquals(await every.reach("pages.read"), "all");
   assertEquals(await every.reach("pages.create"), "all");
 });
+
+test("check: a list given as the input is reduced to the granted fields", async () => {
+  const ctx = contextWith(
+    pages.grant("update", { on: [W1, ALL], fields: { title: true } }),
+  );
+  const result = await ctx.check("pages.update", W1, "page:a1", {
+    input: [{ title: "New", status: "published" }],
+  });
+  assert(result.ok);
+  assertEquals(result.input, [{ title: "New" }]);
+});
