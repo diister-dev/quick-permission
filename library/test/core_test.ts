@@ -549,3 +549,23 @@ test("an answer given as a promise is refused, never read as a yes", async () =>
     assertEquals(scope.ok, false);
   }
 });
+
+test("grant: a condition on an undefined value is refused, it would match what has none", async () => {
+  const organisationId: string | undefined = undefined;
+  const { system, ctx, rejections } = setup(() => [
+    { key: "users.list", on: ["user:*"], where: { organisationId } },
+  ]);
+  const problem = system.explain({
+    key: "users.list",
+    on: ["user:*"],
+    where: { $or: [{ tenant: { $in: ["t1", organisationId] } }] },
+  });
+  assert(problem?.startsWith("Undefined value at $.$or[0].tenant.$in[1]"));
+  assertEquals((await ctx.check("users.read", "user:1")).ok, false);
+  assertEquals((await ctx.scope("users.list")).ok, false);
+  assertEquals(rejections.length, 1);
+  assertEquals(
+    system.explain({ key: "users.list", on: ["user:*"], where: undefined }),
+    null,
+  );
+});

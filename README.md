@@ -579,7 +579,7 @@ delegation (code `invalid`). It is refused when:
 - the target is missing, has the wrong length, or a segment of the wrong
   type;
 - `where`, `input`, a value of `parents` or `related` is not a condition, or
-  holds a forbidden operator;
+  holds a forbidden operator or an undefined value;
 - `where` is set on a key that does not act on a document with a `load`, a
   name in `parents` is not a stored parent of the key, a name in `related` is
   not a relation of its entity;
