@@ -221,7 +221,11 @@ export function createEvaluator(
         ? { source: facts.input, fields: grant.fields ?? "all" }
         : undefined;
 
-    if (model.input && !isEmpty(grant.input)) {
+    if (!isEmpty(grant.input)) {
+      const { read } = model;
+      if (read !== undefined && !compiled.catalogue.get(read)?.input) {
+        return deny(`input-match: "${read}" reads no input`);
+      }
       if (facts.input === undefined) return deny("input-match: input required");
       if (!holds(grant.input ?? {}, facts.input)) {
         return deny("input-match: mismatch");

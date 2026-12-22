@@ -424,3 +424,37 @@ test("catalog: rule descriptors still describe what a grant may carry", () => {
     { name: "participant", refType: "participant" },
   ]);
 });
+
+test("bundle: an input condition binds the bundle and its list, not only the actions", async () => {
+  const thing = entity("thing", { load: (id) => ({ _id: id }) });
+  const things = permissions(thing, "things", {
+    read: action({ fields: "doc" }),
+    update: action({ input: true }),
+    list: list("read"),
+    manage: bundle(["list", "update"]),
+  });
+  const contextWith = (input?: unknown) =>
+    createSystem({
+      permissions: [things],
+      providers: [
+        () => [things.grant("manage", { on: ALL, input: { status: "draft" } })],
+      ],
+    }).context({
+      subject: { id: "user:1" },
+      ...(input !== undefined && { input }),
+    });
+
+  const draft = contextWith({ status: "draft" });
+  assertEquals((await draft.check("things.manage", "thing:1")).ok, true);
+  assertEquals((await draft.check("things.update", "thing:1")).ok, true);
+  for (const ctx of [contextWith({ status: "live" }), contextWith()]) {
+    assertEquals((await ctx.check("things.manage", "thing:1")).ok, false);
+    assertEquals(await ctx.reach("things.manage"), "none");
+  }
+  for (const ctx of [draft, contextWith()]) {
+    assertEquals((await ctx.check("things.read", "thing:1")).ok, false);
+    assertEquals((await ctx.check("things.list", "thing:1")).ok, false);
+    assertEquals((await ctx.scope("things.list")).ok, false);
+    assertEquals(await ctx.reach("things.list"), "none");
+  }
+});

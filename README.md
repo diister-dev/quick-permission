@@ -527,7 +527,7 @@ code and for a grant read from a database:
 | `related` | conditions on joined rows, by relation name; one joined row must hold it |
 | `fields` | the visible fields, as an allow-list: `{ _id: true, author: { name: true } }` |
 | `when` | named conditions that must hold |
-| `input` | a condition on the input of the check |
+| `input` | a condition on the input of the check. On a bundle it also binds the bundle's own key; a list whose `read` takes no input refuses it |
 | `payload` | free data for custom rules; compared as a whole by delegation |
 
 Every other top-level field is a tag. Tags travel with the grant and are
