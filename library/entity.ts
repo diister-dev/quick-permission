@@ -1,5 +1,5 @@
 import type { Condition } from "./condition.ts";
-import type { MaybePromise } from "./engine/loader.ts";
+import { type MaybePromise, pathKey } from "./engine/loader.ts";
 import type {
   ConditionContext,
   EntityModel,
@@ -355,7 +355,7 @@ function build(
         cacheKey: (subject, _key, ids) => {
           const concrete = concreteIds(ids ?? [], length, refs);
           return concrete
-            ? `${providerName}::${subject.id}::${concrete.join("/")}`
+            ? `${providerName}::${subject.id}::${pathKey(concrete)}`
             : undefined;
         },
         fetch: async (subject, key, ids, access) => {
