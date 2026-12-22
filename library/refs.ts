@@ -12,7 +12,12 @@ const ANY = "*";
 const SEPARATOR = ":";
 
 function heldPrefix(ref: string): string | null {
-  return ref.endsWith(ANY) ? ref.slice(0, -1) : null;
+  return ref.indexOf(ANY) === ref.length - 1 ? ref.slice(0, -1) : null;
+}
+
+function isWellFormed(ref: string): boolean {
+  const at = ref.indexOf(ANY);
+  return at === -1 || at === ref.length - 1;
 }
 
 export const typedRefs: RefConvention = {
@@ -33,7 +38,9 @@ export const typedRefs: RefConvention = {
   isOfType(ref, type) {
     return (
       ref === ANY ||
-      (typeof ref === "string" && ref.startsWith(`${type}${SEPARATOR}`))
+      (typeof ref === "string" &&
+        ref.startsWith(`${type}${SEPARATOR}`) &&
+        isWellFormed(ref))
     );
   },
 

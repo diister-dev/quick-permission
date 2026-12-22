@@ -161,3 +161,18 @@ test("project: a list grant keeps its field list when read projects nothing", as
   assert(scope.ok);
   assertEquals(await scope.project(pageRows[0]), { title: "Title of page:a1" });
 });
+
+test("grant: a wildcard is one star at the end, anything else is refused", async () => {
+  for (const segment of ["page:**", "page:a**", "page:*a", "page:a*b", "**"]) {
+    const odd: Grant = { key: "pages.list", on: [W1, segment] };
+    const ctx = contextWith(odd);
+    assertEquals((await ctx.check("pages.list", W1, "page:a1")).ok, false);
+    assertEquals((await ctx.scope("pages.list", W1)).ok, false);
+    assertEquals(await ctx.reach("pages.list", W1), "none");
+    const system = createSystem({ permissions: [pages] });
+    const every: Grant = { key: "pages.list", on: [W1, "page:*"] };
+    assertEquals(system.delegation.covers(odd, every), false);
+    assertEquals(system.delegation.refusal([every], odd)?.code, "invalid");
+    assertEquals(typedRefs.covers(segment, "page:*"), false);
+  }
+});
