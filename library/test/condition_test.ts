@@ -400,3 +400,14 @@ test("deepEqual tells apart different lengths", () => {
   assertEquals(deepEqual([1, 2], [1, 2, 3]), false);
   assertEquals(deepEqual({ a: 1 }, { a: 1, b: 2 }), false);
 });
+
+test("$nin refuses a document whose later array element holds the value", () => {
+  const condition = { "members.id": { $nin: ["bob"] } };
+  const team = (...ids: string[]) => ({ members: ids.map((id) => ({ id })) });
+  assertEquals(holds(condition, team("ada", "bob")), false);
+  assertEquals(holds(condition, team("bob", "ada")), false);
+  assertEquals(holds(condition, team("ada", "eve")), true);
+  assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: ["a", "b"] }), false);
+  assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: ["a", "c"] }), true);
+  assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: [] }), true);
+});

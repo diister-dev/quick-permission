@@ -193,20 +193,17 @@ class $Nin extends BaseOperation<unknown> {
     super(params, ownerQuery, options, name);
     this._in = new $In(params, ownerQuery, options, name);
   }
-  next(item: unknown, key?: Key, owner?: unknown, root?: boolean): void {
+  next(item: unknown, key?: Key, owner?: unknown): void {
+    this._in.reset();
     this._in.next(item, key, owner);
-
-    if (isArray(owner) && !root) {
-      if (this._in.keep) {
-        this.keep = false;
-        this.done = true;
-      } else if (key == owner.length - 1) {
-        this.keep = true;
-        this.done = true;
-      }
-    } else {
-      this.keep = !this._in.keep;
+    if (this._in.keep) {
+      this.keep = false;
       this.done = true;
+    } else if (
+      !isArray(owner) ||
+      Object.prototype.hasOwnProperty.call(owner, key as PropertyKey)
+    ) {
+      this.keep = true;
     }
   }
   override reset(): void {
