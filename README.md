@@ -908,7 +908,8 @@ narrower, never wider. A grant `asked` is covered by a held grant when:
 - the asked `when` keeps every held name (it may add some);
 - a held `payload` is kept as is;
 - a held field list is kept or reduced; a grant without `fields` sees every
-  field, so it is wider than any field list.
+  field, so it is wider than any field list;
+- for a bundle with an `expand`, every grant it expands to is covered as well.
 
 `system.delegation` holds the functions:
 

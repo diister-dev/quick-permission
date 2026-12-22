@@ -1,5 +1,15 @@
 import { test } from "node:test";
-import { ALL, type Boundary, createSystem, type Grant } from "../mod.ts";
+import {
+  ALL,
+  action,
+  type Boundary,
+  bundle,
+  compilePermissions,
+  createSystem,
+  entity,
+  type Grant,
+  permissions,
+} from "../mod.ts";
 import { assertEquals, assertThrows } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
 
@@ -345,6 +355,36 @@ test("delegation: a reserved key cannot travel inside a bundle", () => {
       sets.participants.grant("list", { on: [EXPO, ALL] }),
       { reserved },
     ),
+    null,
+  );
+});
+
+test("delegation: what a bundle's expand adds must be held too", () => {
+  const file = entity("file", {});
+  const files = permissions(file, "files", {
+    read: action(),
+    delete: action(),
+    pack: bundle(["read"], {
+      expand: ({ on, payload }) =>
+        ((payload as { also?: string[] } | undefined)?.also ?? []).map(
+          (key) => ({ key, on }),
+        ),
+    }),
+  });
+  const { delegation } = compilePermissions([files]);
+  const held = files.grant("pack", { on: ALL });
+  const widened = files.grant("pack", {
+    on: "file:1",
+    payload: { also: ["files.delete"] },
+  });
+  assertEquals(delegation.refusal([held], widened)?.code, "not-held");
+  assertEquals(delegation.covers(held, widened), false);
+  assertEquals(
+    delegation.covers(held, files.grant("pack", { on: "file:1" })),
+    true,
+  );
+  assertEquals(
+    delegation.refusal([held, files.grant("delete", { on: ALL })], widened),
     null,
   );
 });

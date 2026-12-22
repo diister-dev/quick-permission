@@ -301,7 +301,9 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
       const code = within ? "outside-boundary" : "not-held";
       return { code, reason: problem };
     }
-    if (!coveredBy(held, asked, refs)) {
+    const custom = grants.some((grant) => grant.key.expand !== undefined);
+    const handedOut = custom ? grants : [asked];
+    if (!handedOut.every((grant) => coveredBy(held, grant, refs))) {
       return {
         code: "not-held",
         reason: `"${key}" exceeds what the delegator holds`,
@@ -350,8 +352,8 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
 
   const delegation: Delegation = {
     covers(held, asked) {
-      const wanted = compiled.admit(asked);
-      return wanted.ok && coveredBy(expandedOf([held]), wanted.grant, refs);
+      const refusal = judgeAgainst(expandedOf([held]), asked, {});
+      return refusal === null;
     },
     refusal: (held, asked, options = {}) =>
       judgeAgainst(expandedOf(held), asked, options),
