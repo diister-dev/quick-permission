@@ -164,7 +164,13 @@ class $In extends BaseOperation<unknown> {
       return createTester(value, this.options.compare);
     });
   }
-  next(item: unknown, _key?: Key, _owner?: unknown): void {
+  next(item: unknown, key?: Key, owner?: unknown): void {
+    if (
+      isArray(owner) &&
+      !Object.prototype.hasOwnProperty.call(owner, key as PropertyKey)
+    ) {
+      return;
+    }
     let done = false;
     let success = false;
     for (let i = 0, { length } = this._testers; i < length; i++) {

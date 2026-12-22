@@ -428,3 +428,11 @@ test("$all with an empty list matches no document", () => {
   assertEquals(holds({ tags: { $all: [] } }, {}), false);
   assertEquals(holds({ tags: { $all: ["a"] } }, { tags: ["a", "b"] }), true);
 });
+
+test("$in with null does not match a path through an empty array", () => {
+  const condition = { "shares.revokedAt": { $in: [null, 0] } };
+  assertEquals(holds(condition, { shares: [] }), false);
+  assertEquals(holds(condition, { shares: [{ revokedAt: 1 }] }), false);
+  assertEquals(holds(condition, { shares: [{ revokedAt: 1 }, {}] }), true);
+  assertEquals(holds(condition, {}), true);
+});
