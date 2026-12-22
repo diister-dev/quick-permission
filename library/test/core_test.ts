@@ -3,6 +3,7 @@ import {
   ALL,
   action,
   createSystem,
+  defineRule,
   entity,
   type Grant,
   type GrantRejection,
@@ -516,5 +517,35 @@ test("grant: a restriction named __proto__ is refused like any unknown name", ()
       `{"key":"expositions.participants.read","on":["exposition:1","participant:*"],"${slot}":{"__proto__":{"status":"active"}}}`,
     );
     assert(system.explain(stored)?.includes('"__proto__"'));
+  }
+});
+
+test("an answer given as a promise is refused, never read as a yes", async () => {
+  const item = entity("item", {
+    load: (id) => ({ _id: id }),
+    conditions: { ready: { test: (async () => false) as never } },
+  });
+  const rows = (returned: unknown) =>
+    defineRule({
+      name: "mine",
+      when: String(returned),
+      perDocument: true,
+      check: () => true,
+      rows: () => returned as never,
+    });
+  const promised = rows(Promise.resolve({ ownerId: "user:1" }));
+  const refusal = rows(false);
+  const items = permissions(item, "items", {
+    read: action({ rules: [promised, refusal] }),
+  });
+  const contextWith = (name: string) =>
+    createSystem({
+      permissions: [items],
+      providers: [() => [{ key: "items.read", on: ["item:*"], when: [name] }]],
+    }).context({ subject: { id: "user:1" } });
+  assertEquals(await contextWith("ready").ask("items.read", "item:1"), false);
+  for (const rule of [promised, refusal]) {
+    const scope = await contextWith(String(rule.when)).scope("items.read");
+    assertEquals(scope.ok, false);
   }
 });

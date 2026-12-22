@@ -225,8 +225,15 @@ function namedCondition(
     name,
     needsDoc: true,
     whenUnknown: spec.whenUnknown ?? "deny",
-    holds: (doc, context) =>
-      doc !== null && doc !== undefined && spec.test(doc, context),
+    holds: (doc, context) => {
+      if (doc === null || doc === undefined) return false;
+      const verdict: unknown = spec.test(doc, context);
+      if (verdict instanceof Promise) {
+        verdict.catch(() => undefined);
+        throw new Error(`condition "${name}" must answer without a promise`);
+      }
+      return Boolean(verdict);
+    },
   };
 }
 
