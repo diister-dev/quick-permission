@@ -442,3 +442,15 @@ test("equality on a subdocument compares its keys, not only its values", () => {
   assertEquals(holds(condition, { scope: { owner: "ada" } }), false);
   assertEquals(holds(condition, { scope: { team: null } }), true);
 });
+
+test("implies compares dates and patterns by value", () => {
+  const until = (day: string) => ({ endsAt: { $lt: new Date(day) } });
+  assertEquals(implies(until("2099-01-01"), until("2024-01-01")), false);
+  assertEquals(implies(until("2024-01-01"), until("2024-01-01")), true);
+  assertEquals(implies({ name: /^b/ }, { name: /^a/ }), false);
+  assertEquals(implies({ name: /^a/i }, { name: /^a/ }), false);
+  assertEquals(implies({ name: /^a/ }, { name: /^a/ }), true);
+  assertEquals(deepEqual(new Date(0), {}), false);
+  assertEquals(deepEqual(new Map([["a", 1]]), new Map([["a", 2]])), false);
+  assertEquals(deepEqual({}, {}), true);
+});

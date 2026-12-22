@@ -34,6 +34,11 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function isPlain(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 export function isEmpty(condition: Condition | undefined): boolean {
   return condition === undefined || Object.keys(condition).length === 0;
 }
@@ -49,10 +54,21 @@ export function deepEqual(a: unknown, b: unknown): boolean {
     );
   }
   if (!isRecord(a) || !isRecord(b)) return false;
+  if (a instanceof Date || b instanceof Date) {
+    return (
+      a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+    );
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return (
+      a instanceof RegExp && b instanceof RegExp && String(a) === String(b)
+    );
+  }
   const keys = Object.keys(a);
+  if (keys.length === 0 && !(isPlain(a) && isPlain(b))) return false;
   return (
     keys.length === Object.keys(b).length &&
-    keys.every((key) => key in b && deepEqual(a[key], b[key]))
+    keys.every((key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]))
   );
 }
 
@@ -76,8 +92,7 @@ function inspect(value: unknown, path: string): boolean {
     }
     return plain;
   }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) plain = false;
+  if (!isPlain(value)) plain = false;
   for (const [key, nested] of Object.entries(value)) {
     if (key.startsWith("$") && !OPERATORS.has(key)) {
       throw new Error(
