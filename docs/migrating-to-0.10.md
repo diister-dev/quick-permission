@@ -399,7 +399,7 @@ held.set("account:bob", [documents.grant("list", { on: [W1, ALL], when: ["author
 const ctx = system.context({ subject: { id: "account:bob" } });
 const scope = await ctx.scope("workspaces.documents.list", W1);
 console.log(scope.ok && scope.query);
-// { filter: { authorId: "account:bob" }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
 ```
 
 `check` with a wildcard id returns `ok: false` and names `could`, `reach` and

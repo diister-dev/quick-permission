@@ -317,3 +317,58 @@ test("a check, a MongoDB list, a memory list and a projection agree", async () =
     await client.close();
   }
 });
+
+test("a condition on the owner or the members lists only what a check accepts", async () => {
+  const client = new MongoClient(MONGO_URL);
+  await client.connect();
+  const db = client.db(`qp_people_${process.pid}`);
+  try {
+    await db.dropDatabase();
+    const people: Row[] = [
+      { _id: "doc:one", person: "user:1" },
+      { _id: "doc:list", person: ["user:2", "user:1"] },
+      { _id: "doc:other", person: ["user:2"] },
+      { _id: "doc:none" },
+    ];
+    await db.collection<Row>("people").insertMany(people);
+    const doc = entity("doc", {
+      load: (id): Row & { person?: unknown } =>
+        people.find((row) => row._id === id) ?? { _id: id },
+      conditions: {
+        owned: { owner: "person" },
+        shared: { member: "person" },
+      },
+    });
+    const docs = permissions(doc, "docs", { read: action() });
+    const expected = { owned: ["doc:one"], shared: ["doc:list"] } as const;
+    for (const name of ["owned", "shared"] as const) {
+      const ctx = createSystem({
+        permissions: [docs],
+        providers: [() => [docs.grant("read", { on: ALL, when: [name] })]],
+      }).context({ subject: { id: "user:1" } });
+      const checked: string[] = [];
+      for (const row of people) {
+        if ((await ctx.check("docs.read", row._id)).ok) checked.push(row._id);
+      }
+      const scope = await ctx.scope("docs.read");
+      assert(scope.ok);
+      const listed = await db
+        .collection<Row>("people")
+        .find(scope.query.filter)
+        .toArray();
+      const inMemory = memory().compile(scope.plan);
+      assertEquals(checked, [...expected[name]]);
+      assertEquals(
+        listed.map((row) => row._id),
+        checked,
+      );
+      assertEquals(
+        people.filter((row) => inMemory(row)).map((row) => row._id),
+        checked,
+      );
+    }
+  } finally {
+    await db.dropDatabase();
+    await client.close();
+  }
+});

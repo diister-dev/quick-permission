@@ -24,6 +24,7 @@ export type NamedCondition = {
   readonly name: string;
   readonly needsDoc: boolean;
   readonly field?: string;
+  readonly rows?: (subjectId: string) => Condition;
   readonly whenUnknown: "allow" | "deny";
   holds(doc: unknown, context: ConditionContext): boolean;
 };

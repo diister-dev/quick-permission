@@ -186,8 +186,8 @@ export function createEvaluator(
           if (!named.holds(doc, context)) {
             return deny(`condition "${name}" does not hold`);
           }
-        } else if (named.field !== undefined) {
-          parts.push({ [named.field]: facts.subject.id });
+        } else if (named.rows !== undefined) {
+          parts.push(named.rows(facts.subject.id));
         } else if (named.whenUnknown === "allow") {
           undecided = true;
         } else {

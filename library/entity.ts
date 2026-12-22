@@ -173,6 +173,7 @@ function namedCondition(
       name,
       needsDoc: false,
       field: idField,
+      rows: (subjectId) => ({ [idField]: subjectId }),
       whenUnknown: "deny",
       holds: (_doc, context) => context.ids[depth] === context.subject.id,
     };
@@ -184,6 +185,9 @@ function namedCondition(
         name,
         needsDoc: true,
         field: owner,
+        rows: (subjectId) => ({
+          [owner]: { $eq: subjectId, $not: { $type: "array" } },
+        }),
         whenUnknown: "deny",
         holds: (doc, context) =>
           isRecord(doc) && doc[owner] === context.subject.id,
@@ -204,6 +208,7 @@ function namedCondition(
         name,
         needsDoc: true,
         field: member,
+        rows: (subjectId) => ({ [member]: { $elemMatch: { $eq: subjectId } } }),
         whenUnknown: "deny",
         holds: (doc, context) => {
           const list = isRecord(doc) ? doc[member] : undefined;

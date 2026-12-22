@@ -398,8 +398,8 @@ excludes with `forbid`.
 | Form | Holds when | Row filter in a list |
 | --- | --- | --- |
 | `{ self: true }` | the entity's own reference equals the subject id | `{ [idField]: subject.id }` |
-| `{ owner: "field" }` | `doc.field` equals the subject id | `{ field: subject.id }` |
-| `{ member: "field" }` | the array `doc.field` contains the subject id | `{ field: subject.id }` |
+| `{ owner: "field" }` | `doc.field` equals the subject id | `{ field: { $eq: subject.id, $not: { $type: "array" } } }` |
+| `{ member: "field" }` | the array `doc.field` contains the subject id | `{ field: { $elemMatch: { $eq: subject.id } } }` |
 | `{ owner: (doc) => id }`, `{ member: (doc) => ids }` | same, computed | none |
 | `{ test: (doc, context) => boolean, whenUnknown }` | the function returns `true` | none |
 
@@ -425,7 +425,7 @@ console.log((await bob.check("workspaces.documents.update", W1, "document:d1", e
 // false
 const editable = await bob.scope("workspaces.documents.update", W1);
 console.log(editable.ok && editable.query);
-// { filter: { authorId: "account:bob" }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
 ```
 
 **Ownership** (`belongsTo`) says what an entity belongs to. It is read only by
@@ -720,7 +720,7 @@ console.log(await reader.ask("workspaces.documents.read", [W1, "document:d2"]));
 const page = await reader.scope("workspaces.documents.list", W1);
 if (page.ok) {
   console.log(page.grants, page.query.filter);
-  // ["own"] { authorId: "account:bob" }
+  // ["own"] { authorId: { $eq: "account:bob", $not: { $type: "array" } } }
   const docs = [...db.documents.values()].filter((doc) => doc.workspaceId === W1);
   reader.seed(document, docs, W1);
   console.log(await page.projectAll(docs));
