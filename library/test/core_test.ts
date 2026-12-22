@@ -508,3 +508,13 @@ test("entity: two things a grant restricts cannot share a name", () => {
   );
   entity("folder", {}).child("folder", { load });
 });
+
+test("grant: a restriction named __proto__ is refused like any unknown name", () => {
+  const { system } = setup(() => []);
+  for (const slot of ["parents", "related"]) {
+    const stored = JSON.parse(
+      `{"key":"expositions.participants.read","on":["exposition:1","participant:*"],"${slot}":{"__proto__":{"status":"active"}}}`,
+    );
+    assert(system.explain(stored)?.includes('"__proto__"'));
+  }
+});

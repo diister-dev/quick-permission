@@ -210,13 +210,13 @@ function targetProblem(
 function conditionsOf(
   value: unknown,
   label: string,
-): Readonly<Record<string, Condition>> | string {
-  if (value === undefined) return {};
+): readonly (readonly [string, Condition])[] | string {
+  if (value === undefined) return [];
   if (!isRecord(value)) return `${label} must map a name to a condition`;
-  const out: Record<string, Condition> = {};
+  const out: [string, Condition][] = [];
   for (const [name, condition] of Object.entries(value)) {
     if (!isRecord(condition)) return `${label}.${name} must be a condition`;
-    out[name] = condition;
+    out.push([name, condition]);
   }
   return out;
 }
@@ -264,7 +264,7 @@ export function admitGrant(
   if (typeof joined === "string") return fail(joined);
 
   const slots: Record<string, Condition> = {};
-  for (const [name, condition] of Object.entries(ancestors)) {
+  for (const [name, condition] of ancestors) {
     if (!model.parents.has(name)) {
       return fail(`constraint "${name}" is read by no rule of this key`);
     }
@@ -282,7 +282,7 @@ export function admitGrant(
     }
     slots[subject.name] = where;
   }
-  for (const [name, condition] of Object.entries(joined)) {
+  for (const [name, condition] of joined) {
     const relation = model.subject?.relations.get(name);
     if (!relation) return fail(`unknown relation "${name}"`);
     slots[relation.id] = condition;
