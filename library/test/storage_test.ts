@@ -320,3 +320,15 @@ test("storage: a relation that leads back to itself is refused", () => {
     ),
   );
 });
+
+test("storage: two conditions merge only when they are equal by value", () => {
+  const count = (...conditions: Row[]) =>
+    planOf(conditions.map((where) => ({ where }))).alternatives.length;
+  const day = new Date(0);
+  assertEquals(count({ title: /^a/ }, { title: /^b/ }), 2);
+  assertEquals(count({ title: /^a/ }, { title: /^a/ }), 1);
+  assertEquals(count({ at: day }, { at: day.toISOString() }), 2);
+  assertEquals(count({ at: day }, { at: new Date(0) }), 1);
+  assertEquals(count({ size: 1n }, { size: 2n }, { size: "1" }), 3);
+  assertEquals(count({ size: 1n }, { size: 1n }), 1);
+});

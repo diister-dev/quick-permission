@@ -1,3 +1,4 @@
+import { deepEqual } from "../condition.ts";
 import type { Condition } from "../grant.ts";
 
 export type RelationInfo = {
@@ -39,17 +40,39 @@ export function isUnrestricted(alternative: Alternative): boolean {
   );
 }
 
-export function planOf(alternatives: readonly Alternative[]): Plan {
-  if (alternatives.some(isUnrestricted)) return EVERYTHING;
-  const seen = new Set<string>();
-  const distinct: Alternative[] = [];
-  for (const alternative of alternatives) {
-    const signature = JSON.stringify([
+function sameAlternative(a: Alternative, b: Alternative): boolean {
+  const left = a.through ?? [];
+  const right = b.through ?? [];
+  return (
+    deepEqual(a.where, b.where) &&
+    left.length === right.length &&
+    left.every(
+      (step, index) =>
+        step.relation.id === right[index].relation.id &&
+        deepEqual(step.where, right[index].where),
+    )
+  );
+}
+
+function signatureOf(alternative: Alternative): string {
+  return JSON.stringify(
+    [
       alternative.where ?? null,
       (alternative.through ?? []).map((step) => [step.relation.id, step.where]),
-    ]);
-    if (seen.has(signature)) continue;
-    seen.add(signature);
+    ],
+    (_key, value) => (typeof value === "bigint" ? String(value) : value),
+  );
+}
+
+export function planOf(alternatives: readonly Alternative[]): Plan {
+  if (alternatives.some(isUnrestricted)) return EVERYTHING;
+  const alike = new Map<string, Alternative[]>();
+  const distinct: Alternative[] = [];
+  for (const alternative of alternatives) {
+    const signature = signatureOf(alternative);
+    const known = alike.get(signature) ?? [];
+    if (known.some((other) => sameAlternative(other, alternative))) continue;
+    alike.set(signature, [...known, alternative]);
     distinct.push(alternative);
   }
   return { alternatives: distinct };
