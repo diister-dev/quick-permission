@@ -305,3 +305,78 @@ test("a rejected grant never widens the projected fields of an accepted one", as
   assert(result.ok);
   assertEquals(result.doc, { _id: "post:1", title: "Hello" });
 });
+
+test("a provider that returns no list counts as failed, the others are still used", async () => {
+  for (const returned of [undefined, null, {}, { length: 1 }, "posts.read"]) {
+    const errors: ErrorEvent[] = [];
+    const sys = systemWith(
+      [
+        { name: "broken", fetch: () => returned as never },
+        { name: "good", fetch: () => [posts.grant("read", { on: "post:1" })] },
+      ],
+      { onError: (event) => errors.push(event) },
+    );
+    const ctx = sys.context({ subject });
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true);
+    const refused = await ctx.check("posts.read", "post:2");
+    assert(!refused.ok);
+    assertEquals(refused.reasons, [
+      "no matching grant",
+      "provider broken failed: expected a list of grants",
+    ]);
+    assertEquals(errors.length, 2);
+  }
+});
+
+test("a grant that is not an object is rejected alone, the valid ones are still read", async () => {
+  const rejected: string[] = [];
+  const sys = systemWith(
+    [
+      () => [
+        null as never,
+        undefined as never,
+        "posts.read" as never,
+        { key: "posts.unknown", payload: 1n },
+        posts.grant("read", { on: "post:1" }),
+      ],
+    ],
+    { onGrantRejected: ({ reason }) => rejected.push(reason) },
+  );
+  const ctx = sys.context({ subject });
+  assertEquals((await ctx.check("posts.read", "post:1")).ok, true);
+  assertEquals(await ctx.ask("posts.read", "post:2"), false);
+  assertEquals(new Set(rejected).size, 2);
+  assertEquals(sys.explain(null as never), "a grant must be an object");
+});
+
+test("a bundle whose expand fails keeps its includes and never blocks another grant", async () => {
+  const packs = permissions(post, "packs", {
+    read: action(),
+    pack: bundle(["read"], {
+      expand: ({ id }) => {
+        if (id === "broken") throw new Error("no catalogue");
+        return [null as never, posts.grant("update", { on: ALL })];
+      },
+    }),
+  });
+  const reasons: string[] = [];
+  const grants = [
+    { id: "broken", key: "packs.pack", on: ["post:1"] },
+    { id: "sound", key: "packs.pack", on: ["post:2"] },
+  ];
+  const sys = createSystem({
+    permissions: [posts, packs],
+    providers: [() => grants],
+    hooks: { onGrantRejected: ({ reason }) => reasons.push(reason) },
+  });
+  const ctx = sys.context({ subject });
+  assertEquals((await ctx.check("packs.read", "post:1")).ok, true);
+  assertEquals((await ctx.check("posts.update", "post:9")).ok, true);
+  assert(reasons.includes('expand of "packs.pack" failed: no catalogue'));
+
+  const boundary = sys.boundary(post, "post:1");
+  assertEquals(
+    boundary.refusal([grants[0]], grants[0])?.code,
+    "outside-boundary",
+  );
+});

@@ -103,8 +103,17 @@ export function createProviders(
   const admittedBy = new WeakMap<Outcome, readonly ValidGrant[]>();
   const expansions = new WeakMap<Outcome, Map<string, readonly Expanded[]>>();
 
+  function signatureOf(rejection: Rejection): string {
+    const origin = `${rejection.provider ?? ""}|${rejection.via ?? ""}|${rejection.reason}`;
+    try {
+      return `${origin}|${JSON.stringify(rejection.grant)}`;
+    } catch {
+      return `${origin}|${rejection.grant.key}|${rejection.grant.id ?? ""}`;
+    }
+  }
+
   function reject(rejection: Rejection): void {
-    const signature = `${rejection.provider ?? ""}|${rejection.via ?? ""}|${rejection.reason}|${JSON.stringify(rejection.grant)}`;
+    const signature = signatureOf(rejection);
     if (reported.has(signature)) return;
     if (reported.size >= REPORTED_LIMIT) reported.clear();
     reported.add(signature);
@@ -183,6 +192,9 @@ export function createProviders(
         typeof provider === "function"
           ? await provider(subject, key, ids, access)
           : await provider.fetch(subject, key, ids, access);
+      if (!Array.isArray(grants)) {
+        throw new Error("expected a list of grants");
+      }
     } catch (error) {
       return failed(name, subject, key, ids, error);
     }

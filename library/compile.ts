@@ -28,6 +28,7 @@ export type Rejection = {
   readonly reason: string;
   readonly provider?: string;
   readonly via?: string;
+  readonly error?: unknown;
 };
 
 export type Expanded = { readonly grant: ValidGrant; readonly depth: number };
@@ -394,6 +395,9 @@ export function compile(
   const admissions = new WeakMap<Grant, Admission>();
 
   function admit(grant: Grant): Admission {
+    if (!isRecord(grant)) {
+      return { ok: false, problem: "a grant must be an object" };
+    }
     const known = admissions.get(grant);
     if (known) return known;
     const model = catalogue.get(grant.key);
@@ -406,14 +410,31 @@ export function compile(
 
   const customs = new WeakMap<ValidGrant, readonly Grant[]>();
 
-  function customChildren(grant: ValidGrant): readonly Grant[] {
+  function customChildren(
+    grant: ValidGrant,
+    report: (rejection: Rejection) => void,
+  ): readonly Grant[] {
     const expand = grant.key.expand;
     if (expand === undefined) return NO_GRANTS;
     const known = customs.get(grant);
     if (known) return known;
-    const produced = expand(grant.source);
-    customs.set(grant, produced);
-    return produced;
+    try {
+      const produced = expand(grant.source);
+      if (!Array.isArray(produced)) {
+        throw new Error("expected a list of grants");
+      }
+      customs.set(grant, produced);
+      return produced;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      report({
+        grant: grant.source,
+        reason: `expand of "${grant.key.key}" failed: ${message}`,
+        via: grant.key.key,
+        error,
+      });
+      return NO_GRANTS;
+    }
   }
 
   function children(
@@ -446,8 +467,8 @@ export function compile(
       if (problem === null) out.push(derived);
       else report({ grant: derived.source, reason: problem, via: parent.key });
     }
-    for (const custom of customChildren(grant)) {
-      if (!wanted(custom.key)) continue;
+    for (const custom of customChildren(grant, report)) {
+      if (isRecord(custom) && !wanted(custom.key)) continue;
       const admission = admit(custom);
       if (admission.ok) out.push(admission.grant);
       else {

@@ -258,7 +258,12 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
       if (depth >= MAX_EXPANSION_DEPTH) {
         return `"${grant.key.key}" expands deeper than ${MAX_EXPANSION_DEPTH} levels`;
       }
-      for (const child of compiled.children(grant)) {
+      let failure: string | undefined;
+      const children = compiled.children(grant, (rejection) => {
+        if ("error" in rejection) failure = rejection.reason;
+      });
+      if (failure !== undefined) return failure;
+      for (const child of children) {
         queue.push({ grant: child, depth: depth + 1 });
       }
     }
