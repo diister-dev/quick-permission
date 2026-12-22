@@ -282,6 +282,7 @@ class $All extends NamedGroupOperation {
     );
   }
   next(item: unknown, key?: Key, owner?: unknown, root?: boolean): void {
+    if (this.children.length === 0) return;
     this.childrenNext(item, key, owner, root ?? false);
   }
 }

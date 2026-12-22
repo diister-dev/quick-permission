@@ -421,3 +421,10 @@ test("$exists false refuses an array where one element holds the field", () => {
   assertEquals(holds(condition, { shares: [] }), true);
   assertEquals(holds(condition, {}), true);
 });
+
+test("$all with an empty list matches no document", () => {
+  assertEquals(holds({ tags: { $all: [] } }, { tags: ["a"] }), false);
+  assertEquals(holds({ tags: { $all: [] } }, { tags: [] }), false);
+  assertEquals(holds({ tags: { $all: [] } }, {}), false);
+  assertEquals(holds({ tags: { $all: ["a"] } }, { tags: ["a", "b"] }), true);
+});
