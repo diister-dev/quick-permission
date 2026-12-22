@@ -450,7 +450,7 @@ Each key is `<prefix>.<name>`. Without a prefix, the names are the full keys.
 | `on` | `"self"` (default): the target is the document. `"parent"`: the target is the parent path, for a create. `"none"`: no target |
 | `fields` | `"doc"`: a check returns the document trimmed to the grant's `fields`. `"input"`: a check returns the input trimmed to the grant's `fields` |
 | `input` | `true`: a grant may carry an `input` condition, tested against the input of the check |
-| `forbid` | names of the entity's conditions that deny the action for every grant when they hold |
+| `forbid` | names of the entity's conditions that deny the action for every grant when they hold, or when the document they read is not found |
 | `targetConstraint` | default `true`: a grant that pins one document adds `{ [idField]: id }` to the list filter, and one on `"document:acme-*"` the ids that start with `document:acme-`. `false` leaves it out |
 | `rules` | [custom rules](#custom-rules) |
 | `meta` | free metadata, returned by the [catalog](#catalog-and-introspection) |
@@ -485,7 +485,8 @@ console.log(reviewSystem.expand([reviews.grant("everything", { on: [W1, ALL] })]
 name all of them at once: a key declared twice, a list whose `read` is not an
 action, an include of an unknown key, an include that acts on a wider scope or
 under other entities, and a bundle cycle. Declaring a set already refuses a
-`forbid` that names no condition of the entity.
+`forbid` that names no condition of the entity, and declaring an entity refuses
+a name shared by a stored parent, the entity itself or a relation id.
 
 ```ts
 import { action, bundle, createSystem, entity, list, permissions } from "@diister/quick-permission";
@@ -578,7 +579,7 @@ delegation (code `invalid`). It is refused when:
 - the target is missing, has the wrong length, or a segment of the wrong
   type;
 - `where`, `input`, a value of `parents` or `related` is not a condition, or
-  holds a forbidden operator;
+  holds a forbidden operator or an undefined value;
 - `where` is set on a key that does not act on a document with a `load`, a
   name in `parents` is not a stored parent of the key, a name in `related` is
   not a relation of its entity;
@@ -655,7 +656,7 @@ its reasons. Within a context, a cached failure is not retried.
 ### Checking
 
 `system.context({ subject, input?, at?, ip? })` binds a subject for one
-request. A context caches loaded documents and cached provider results; make
+request, and throws when the subject has no string `id`. A context caches loaded documents and cached provider results; make
 a new one per request. There is no check outside a context.
 
 | Method | Answers |
@@ -909,7 +910,8 @@ narrower, never wider. A grant `asked` is covered by a held grant when:
 - the asked `when` keeps every held name (it may add some);
 - a held `payload` is kept as is;
 - a held field list is kept or reduced; a grant without `fields` sees every
-  field, so it is wider than any field list.
+  field, so it is wider than any field list;
+- for a bundle with an `expand`, every grant it expands to is covered as well.
 
 `system.delegation` holds the functions:
 
@@ -925,7 +927,7 @@ The refusal codes, in the order they are tested:
 | Code | Meaning |
 | --- | --- |
 | `invalid` | the asked grant is not a valid grant |
-| `reserved` | `reserved(key)` returned `true`: the key is never delegated |
+| `reserved` | `reserved(key)` returned `true` for the key, or for one its bundle expands to: it is never delegated |
 | `outside-boundary` | the grant, or one key its bundle expands to, is not bound to the boundary |
 | `not-held` | no held grant covers it |
 

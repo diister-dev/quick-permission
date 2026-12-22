@@ -1,6 +1,15 @@
 import { test } from "node:test";
-import { ALL, createSystem, type Grant, type GrantRejection } from "../mod.ts";
-import { assert, assertEquals } from "./+assert.ts";
+import {
+  ALL,
+  action,
+  createSystem,
+  defineRule,
+  entity,
+  type Grant,
+  type GrantRejection,
+  permissions,
+} from "../mod.ts";
+import { assert, assertEquals, assertThrows } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
 
 function setup(grants: (fixture: ReturnType<typeof createFixture>) => Grant[]) {
@@ -391,4 +400,172 @@ test("ask: an untyped question from the outside never throws", async () => {
   assertEquals(await ctx.ask("users.read", ["user:*"]), true);
   assertEquals(await ctx.ask("users.nope", ["user:1"]), false);
   assertEquals(await ctx.ask("users.read", ["a", "b"]), false);
+});
+
+test("forbid: naming another parent does not lift the interdiction", async () => {
+  const folder = entity("folder", {});
+  const request = folder.child("request", {
+    load: (folderId, id) =>
+      folderId === "folder:1" && id === "request:1"
+        ? { _id: id, authorId: "user:1" }
+        : null,
+    conditions: { author: { owner: "authorId" } },
+  });
+  const requests = permissions(request, "requests", {
+    approve: action({ forbid: ["author"] }),
+  });
+  const system = createSystem({
+    permissions: [requests],
+    providers: [() => [requests.grant("approve", { on: ALL })]],
+  });
+  const check = async (id: string, ...path: [string, string]) =>
+    (
+      await system
+        .context({ subject: { id } })
+        .check("requests.approve", ...path)
+    ).ok;
+  assertEquals(await check("user:2", "folder:1", "request:1"), true);
+  assertEquals(await check("user:1", "folder:1", "request:1"), false);
+  assertEquals(await check("user:1", "folder:2", "request:1"), false);
+});
+
+test("a target longer than the key takes is refused, not cut short", async () => {
+  const { ctx } = setup(({ sets }) => [
+    sets.expositions.grant("read", { on: "exposition:1" }),
+    sets.platform.grant("analytics.read", {}),
+  ]);
+  const untyped = ctx as unknown as {
+    check(...args: unknown[]): Promise<{ ok: boolean }>;
+    could(...args: unknown[]): Promise<boolean>;
+    reach(...args: unknown[]): Promise<string>;
+  };
+  const on = ["expositions.read", "exposition:1"] as const;
+  assertEquals((await untyped.check(...on, undefined)).ok, true);
+  assertEquals((await untyped.check(...on, { at: new Date() })).ok, true);
+  assertEquals(await untyped.could(...on, undefined), true);
+
+  assertEquals((await untyped.check(...on, "participant:p1")).ok, false);
+  assertEquals((await untyped.check(...on, {}, "participant:p1")).ok, false);
+  assertEquals(await untyped.could(...on, "participant:p1"), false);
+  assertEquals(await untyped.reach(...on, "participant:p1"), "none");
+  assertEquals(await untyped.could("expositions.read", null), false);
+  assertEquals(
+    (await untyped.check("platform.analytics.read", "exposition:1")).ok,
+    false,
+  );
+});
+
+test("a context keeps the subject it was bound with", async () => {
+  const { system, ctx } = setup(({ sets }) => [
+    sets.notes.grant("read", { on: ALL, when: ["author"] }),
+  ]);
+  const smuggled = {
+    at: new Date(),
+    subject: { id: "user:1" },
+    ids: ["note:n1"],
+  };
+  const answer = await ctx.check("notes.read", "note:n1", smuggled);
+  assertEquals(answer.ok, false);
+  const spread = system.context({ ...smuggled, subject: { id: "user:9" } });
+  assertEquals((await spread.check("notes.read", "note:n2")).ok, false);
+});
+
+test("a subject without an id has no context: it would own what nobody owns", () => {
+  const { system } = setup(() => []);
+  for (const subject of [undefined, null, {}, { id: undefined }, { id: 1 }]) {
+    assertThrows(
+      () => system.context({ subject: subject as never }),
+      Error,
+      "the subject needs a string id",
+    );
+  }
+});
+
+test("entity: two things a grant restricts cannot share a name", () => {
+  const load = () => ({ _id: "x" });
+  const rows = {
+    localField: "_id",
+    foreignField: "folderId",
+    load: () => [],
+  };
+  const folder = entity("folder", { load });
+  const refused = (declare: () => unknown) =>
+    assertThrows(declare, Error, "names two things a grant can restrict");
+  refused(() => folder.child("folder", { load }));
+  refused(() =>
+    folder.child("file", {
+      load,
+      relations: { box: { ...rows, id: "folder" } },
+    }),
+  );
+  refused(() =>
+    entity("file", { load, relations: { me: { ...rows, id: "file" } } }),
+  );
+  refused(() =>
+    entity("file", {
+      load,
+      relations: { a: { ...rows, id: "links" }, b: { ...rows, id: "links" } },
+    }),
+  );
+  entity("folder", {}).child("folder", { load });
+});
+
+test("grant: a restriction named __proto__ is refused like any unknown name", () => {
+  const { system } = setup(() => []);
+  for (const slot of ["parents", "related"]) {
+    const stored = JSON.parse(
+      `{"key":"expositions.participants.read","on":["exposition:1","participant:*"],"${slot}":{"__proto__":{"status":"active"}}}`,
+    );
+    assert(system.explain(stored)?.includes('"__proto__"'));
+  }
+});
+
+test("an answer given as a promise is refused, never read as a yes", async () => {
+  const item = entity("item", {
+    load: (id) => ({ _id: id }),
+    conditions: { ready: { test: (async () => false) as never } },
+  });
+  const rows = (returned: unknown) =>
+    defineRule({
+      name: "mine",
+      when: String(returned),
+      perDocument: true,
+      check: () => true,
+      rows: () => returned as never,
+    });
+  const promised = rows(Promise.resolve({ ownerId: "user:1" }));
+  const refusal = rows(false);
+  const items = permissions(item, "items", {
+    read: action({ rules: [promised, refusal] }),
+  });
+  const contextWith = (name: string) =>
+    createSystem({
+      permissions: [items],
+      providers: [() => [{ key: "items.read", on: ["item:*"], when: [name] }]],
+    }).context({ subject: { id: "user:1" } });
+  assertEquals(await contextWith("ready").ask("items.read", "item:1"), false);
+  for (const rule of [promised, refusal]) {
+    const scope = await contextWith(String(rule.when)).scope("items.read");
+    assertEquals(scope.ok, false);
+  }
+});
+
+test("grant: a condition on an undefined value is refused, it would match what has none", async () => {
+  const organisationId: string | undefined = undefined;
+  const { system, ctx, rejections } = setup(() => [
+    { key: "users.list", on: ["user:*"], where: { organisationId } },
+  ]);
+  const problem = system.explain({
+    key: "users.list",
+    on: ["user:*"],
+    where: { $or: [{ tenant: { $in: ["t1", organisationId] } }] },
+  });
+  assert(problem?.startsWith("Undefined value at $.$or[0].tenant.$in[1]"));
+  assertEquals((await ctx.check("users.read", "user:1")).ok, false);
+  assertEquals((await ctx.scope("users.list")).ok, false);
+  assertEquals(rejections.length, 1);
+  assertEquals(
+    system.explain({ key: "users.list", on: ["user:*"], where: undefined }),
+    null,
+  );
 });

@@ -1,5 +1,5 @@
 import type { Condition } from "./condition.ts";
-import type { MaybePromise } from "./engine/loader.ts";
+import { type MaybePromise, pathKey } from "./engine/loader.ts";
 import type {
   ConditionContext,
   EntityModel,
@@ -230,8 +230,15 @@ function namedCondition(
     name,
     needsDoc: true,
     whenUnknown: spec.whenUnknown ?? "deny",
-    holds: (doc, context) =>
-      doc !== null && doc !== undefined && spec.test(doc, context),
+    holds: (doc, context) => {
+      if (doc === null || doc === undefined) return false;
+      const verdict: unknown = spec.test(doc, context);
+      if (verdict instanceof Promise) {
+        verdict.catch(() => undefined);
+        throw new Error(`condition "${name}" must answer without a promise`);
+      }
+      return Boolean(verdict);
+    },
   };
 }
 
@@ -302,6 +309,25 @@ function ownershipsOf(
   });
 }
 
+function refuseSharedSlots(
+  name: string,
+  slots: readonly string[],
+  relations: ReadonlyMap<string, RelationModel>,
+): void {
+  const taken = new Set<string>();
+  for (const slot of [
+    ...slots,
+    ...[...relations.values()].map((relation) => relation.id),
+  ]) {
+    if (taken.has(slot)) {
+      throw new Error(
+        `Entity "${name}": "${slot}" names two things a grant can restrict (a parent, the entity or a relation id), and one restriction would replace the other`,
+      );
+    }
+    taken.add(slot);
+  }
+}
+
 function build(
   name: string,
   ancestors: readonly AnyEntity[],
@@ -321,6 +347,14 @@ function build(
   const { load, loadMany } = options;
   const stored = load !== undefined || loadMany !== undefined;
   const relations = relationsOf(name, options.relations ?? {});
+  refuseSharedSlots(
+    name,
+    [
+      ...ancestors.filter((step) => step.stored).map((step) => step.name),
+      ...(stored ? [name] : []),
+    ],
+    relations,
+  );
   const conditions = new Map<string, NamedCondition>();
   for (const [conditionName, spec] of Object.entries(
     options.conditions ?? {},
@@ -360,7 +394,7 @@ function build(
         cacheKey: (subject, _key, ids) => {
           const concrete = concreteIds(ids ?? [], length, refs);
           return concrete
-            ? `${providerName}::${subject.id}::${concrete.join("/")}`
+            ? `${providerName}::${subject.id}::${pathKey(concrete)}`
             : undefined;
         },
         fetch: async (subject, key, ids, access) => {

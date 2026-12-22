@@ -1,5 +1,11 @@
 import type { Compiled, Expanded, ValidGrant } from "../compile.ts";
-import { allOf, type Condition, holds, isEmpty } from "../condition.ts";
+import {
+  allOf,
+  type Condition,
+  holds,
+  isEmpty,
+  isRecord,
+} from "../condition.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
 import type { Alternative, Through } from "../storage/plan.ts";
@@ -200,6 +206,11 @@ export function createEvaluator(
         if (!named) continue;
         if (known) {
           const doc = named.needsDoc ? await docOf(subject) : undefined;
+          if (named.needsDoc && (doc === null || doc === undefined)) {
+            return deny(
+              `forbidden when "${name}" holds, and no document tells`,
+            );
+          }
           if (named.holds(doc, context)) {
             return deny(`forbidden when "${name}" holds`);
           }
@@ -261,8 +272,16 @@ export function createEvaluator(
         }
         if (rule.perDocument && !concrete) {
           const rows = rule.rows?.(ruleContext);
-          if (rows === undefined) unlistable ??= rule.name;
-          else if (rows !== null) parts.push(rows);
+          if (rows === undefined) {
+            unlistable ??= rule.name;
+          } else if (rows !== null) {
+            if (!isRecord(rows) || typeof rows.then === "function") {
+              throw new Error(
+                `rows of rule "${rule.name}" must return a condition or null`,
+              );
+            }
+            parts.push(rows);
+          }
           continue;
         }
         const reason = refused(await rule.check(ruleContext), rule.name);

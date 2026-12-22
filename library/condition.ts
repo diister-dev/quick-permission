@@ -81,6 +81,10 @@ function inspect(value: unknown, path: string): boolean {
       return Number.isFinite(value) && !Object.is(value, -0);
     case "object":
       break;
+    case "undefined":
+      throw new Error(
+        `Undefined value at ${path}: use null, or leave the field out`,
+      );
     default:
       return false;
   }
