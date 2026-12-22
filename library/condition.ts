@@ -156,7 +156,12 @@ export function holds(condition: Condition, doc: unknown): boolean {
 function clausesOf(condition: Condition): Clause[] {
   const clauses: Clause[] = [];
   for (const [field, value] of Object.entries(condition)) {
-    if (field === "$and" && Array.isArray(value) && value.every(isRecord)) {
+    if (
+      field === "$and" &&
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(isRecord)
+    ) {
       for (const part of value) clauses.push(...clausesOf(part));
     } else {
       clauses.push([field, value]);

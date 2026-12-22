@@ -454,3 +454,9 @@ test("implies compares dates and patterns by value", () => {
   assertEquals(deepEqual(new Map([["a", 1]]), new Map([["a", 2]])), false);
   assertEquals(deepEqual({}, {}), true);
 });
+
+test("implies: an empty $and is not implied by an open condition", () => {
+  assertEquals(implies({}, { $and: [] }), false);
+  assertEquals(implies({ status: "draft" }, { $and: [] }), false);
+  assertEquals(implies({ $and: [] }, { $and: [] }), true);
+});
