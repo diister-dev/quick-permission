@@ -63,6 +63,11 @@ function refused(verdict: RuleVerdict, name: string): string | null {
   return verdict.ok ? null : verdict.reason;
 }
 
+function satisfies(doc: unknown, condition: Condition): boolean {
+  if (isEmpty(condition)) return true;
+  return doc !== null && doc !== undefined && holds(condition, doc);
+}
+
 export function createEvaluator(
   compiled: Compiled,
   providers: Providers,
@@ -111,7 +116,7 @@ export function createEvaluator(
         undecided = true;
         continue;
       }
-      if (!holds(condition, await docOf(step))) {
+      if (!satisfies(await docOf(step), condition)) {
         return deny(`match[${step.name}] mismatch`);
       }
     }
@@ -130,7 +135,7 @@ export function createEvaluator(
       const where = subject.stored ? grant.slots[subject.name] : undefined;
       if (where !== undefined) {
         if (!known) parts.push(where);
-        else if (!holds(where, await docOf(subject))) {
+        else if (!satisfies(await docOf(subject), where)) {
           return deny(`match[${subject.name}] mismatch`);
         }
       }
