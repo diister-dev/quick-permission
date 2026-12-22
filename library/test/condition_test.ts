@@ -436,3 +436,9 @@ test("$in with null does not match a path through an empty array", () => {
   assertEquals(holds(condition, { shares: [{ revokedAt: 1 }, {}] }), true);
   assertEquals(holds(condition, {}), true);
 });
+
+test("equality on a subdocument compares its keys, not only its values", () => {
+  const condition = { scope: { team: null } };
+  assertEquals(holds(condition, { scope: { owner: "ada" } }), false);
+  assertEquals(holds(condition, { scope: { team: null } }), true);
+});

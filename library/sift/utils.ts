@@ -88,6 +88,7 @@ export const equals = (a: unknown, b: unknown): boolean => {
       return false;
     }
     for (const key in objA) {
+      if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
       if (!equals(objA[key], objB[key])) return false;
     }
     return true;
