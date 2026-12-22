@@ -1,0 +1,319 @@
+import process from "node:process";
+import { test } from "node:test";
+import { type Db, MongoClient } from "mongodb";
+import {
+  ALL,
+  action,
+  type Condition,
+  createSystem,
+  entity,
+  type Grant,
+  list,
+  memory,
+  mongo,
+  permissions,
+} from "../mod.ts";
+import { assert, assertEquals } from "./+assert.ts";
+
+const MONGO_URL =
+  process.env.MONGO_URL ?? "mongodb://localhost:27017/?directConnection=true";
+const SEED = Number(process.env.QP_SEED ?? 1);
+const ROUNDS = Number(process.env.QP_ROUNDS ?? 150);
+
+type Row = { readonly _id: string; readonly [field: string]: unknown };
+type Fields = Record<string, unknown>;
+
+const SPACES = ["space:1", "space:2"] as const;
+const PEOPLE = ["user:1", "user:2", "user:3"] as const;
+
+function generator(seed: number) {
+  let state = seed;
+  const next = (): number => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+  };
+  const chance = (odds: number): boolean => next() < odds;
+  const pick = <T>(items: readonly T[]): T =>
+    items[Math.floor(next() * items.length)];
+  const some = <T>(items: readonly T[], most: number): T[] =>
+    Array.from({ length: Math.floor(next() * (most + 1)) }, () => pick(items));
+  return { chance, pick, some };
+}
+
+type Random = ReturnType<typeof generator>;
+
+const STATUSES = ["draft", "live", null];
+
+function documentOf({ chance, pick, some }: Random, index: number): Row {
+  return {
+    _id: `doc:${pick(["a", "b"])}${index}`,
+    spaceId: pick(SPACES),
+    title: `title ${index}`,
+    ...(chance(0.8) && { status: pick(STATUSES) }),
+    ...(chance(0.8) && { size: pick([0, 1, 2]) }),
+    ...(chance(0.8) && { tags: some(["x", "y", "z"], 3) }),
+    ...(chance(0.8) && { authorId: pick([...PEOPLE, "user:gone", null]) }),
+    ...(chance(0.8) && { readers: some(PEOPLE, 2) }),
+    ...(chance(0.8) && {
+      shares: some(PEOPLE, 3).map((who) => ({
+        ...(chance(0.8) && { who }),
+        ...(chance(0.5) && { revokedAt: new Date(pick([1, 2])) }),
+      })),
+    }),
+  };
+}
+
+function clause({ chance, pick, some }: Random): Condition {
+  return pick<() => Condition>([
+    () => ({ status: pick(STATUSES) }),
+    () => ({ status: { [pick(["$ne", "$eq"])]: pick(STATUSES) } }),
+    () => ({ status: { [pick(["$in", "$nin"])]: some(STATUSES, 2) } }),
+    () => ({ status: { $exists: chance(0.5) } }),
+    () => ({ status: { $not: { $regex: "^d" } } }),
+    () => ({ size: { [pick(["$gt", "$gte", "$lt", "$lte"])]: 1 } }),
+    () => ({ tags: pick(["x", "y"]) }),
+    () => ({ tags: { [pick(["$all", "$in", "$nin"])]: some(["x", "y"], 2) } }),
+    () => ({ tags: { $size: pick([0, 1, 2]) } }),
+    () => ({ "shares.who": { [pick(["$ne", "$eq"])]: pick(PEOPLE) } }),
+    () => ({ "shares.who": { $in: some([...PEOPLE, null], 2) } }),
+    () => ({ "shares.revokedAt": { $exists: chance(0.5) } }),
+    () => ({ "shares.revokedAt": { $lte: new Date(1) } }),
+    () => ({ "shares.0.who": { $nin: some(PEOPLE, 2) }, shares: { $ne: [] } }),
+    () => ({
+      shares: {
+        $elemMatch: { who: pick(PEOPLE), revokedAt: { $exists: false } },
+      },
+    }),
+    () => ({ "shares.who": { $nin: some(PEOPLE, 2) }, shares: { $ne: [] } }),
+  ])();
+}
+
+function conditionOf(random: Random): Condition {
+  return random.chance(0.3)
+    ? {
+        [random.pick(["$and", "$or"])]: [clause(random), clause(random)],
+      }
+    : clause(random);
+}
+
+const FIELD_LISTS = [
+  { _id: true, title: true },
+  { _id: true, status: true, shares: { who: true } },
+  { shares: { revokedAt: true }, tags: true },
+] as const;
+
+async function world(db: Db, random: Random) {
+  const documents = Array.from({ length: 60 }, (_, index) =>
+    documentOf(random, index),
+  );
+  const links = Array.from({ length: 40 }, (_, index) => ({
+    _id: `link:${index}`,
+    kind: random.pick(["share", "comment"]),
+    documentId: random.pick(documents)._id,
+    audience: random.pick(["public", "team"]),
+  }));
+  const members = [...PEOPLE, null, undefined].map((userId, index) => ({
+    _id: `member:${index}`,
+    ...(userId !== undefined && { userId }),
+    team: random.pick(["red", "blue"]),
+  }));
+  const spaces = SPACES.map((_id) => ({ _id, open: random.chance(0.5) }));
+  await db.collection<Row>("documents").insertMany(documents);
+  await db.collection<Row>("links").insertMany(links);
+  await db.collection<Row>("members").insertMany(members);
+
+  const space = entity("space", {
+    load: (id) => spaces.find((row) => row._id === id),
+  });
+  const doc = space.child("doc", {
+    load: (spaceId, id) =>
+      documents.find((row) => row._id === id && row.spaceId === spaceId),
+    relations: {
+      links: {
+        localField: "_id",
+        foreignField: "documentId",
+        foreignCollection: "links",
+        only: { kind: "share" },
+        load: (row) =>
+          links.filter(
+            (link) => link.documentId === row._id && link.kind === "share",
+          ),
+      },
+      authors: {
+        localField: "authorId",
+        foreignField: "userId",
+        foreignCollection: "members",
+        load: (row) =>
+          typeof row.authorId === "string"
+            ? members.filter((member) => member.userId === row.authorId)
+            : [],
+      },
+    },
+    conditions: {
+      author: { owner: "authorId" },
+      reader: { member: "readers" },
+    },
+  });
+  const docs = permissions(doc, "docs", {
+    read: action({ fields: "doc" }),
+    list: list("read"),
+    remove: action({ forbid: ["reader"] }),
+  });
+  return { documents, docs, doc };
+}
+
+type World = Awaited<ReturnType<typeof world>>;
+
+function grantOf(random: Random, { docs }: World, id: string): Grant {
+  const { chance, pick } = random;
+  return docs.grant(pick(["read", "list", "list", "remove"]), {
+    id,
+    on: [
+      pick([ALL, SPACES[0], SPACES[1]]),
+      pick([ALL, ALL, ALL, "doc:a*", "doc:a1", "doc:b2"]),
+    ],
+    ...(chance(0.6) && { where: conditionOf(random) }),
+    ...(chance(0.2) && { parents: { space: { open: { $ne: true } } } }),
+    ...(chance(0.25) && {
+      related: chance(0.5)
+        ? { links: { audience: pick(["public", "team"]) } }
+        : { authors: { team: pick(["red", "blue"]) } },
+    }),
+    ...(chance(0.25) && { when: [pick(["author", "reader"] as const)] }),
+  });
+}
+
+function withFields(random: Random, grant: Grant): Grant {
+  return grant.key === "docs.remove" || random.chance(0.3)
+    ? grant
+    : { ...grant, fields: random.pick(FIELD_LISTS) };
+}
+
+function leaves(value: unknown, path = ""): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item, index) => leaves(item, `${path}/${index}`));
+  }
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    !(value instanceof Date) &&
+    Object.keys(value).length > 0
+  ) {
+    return Object.entries(value).flatMap(([key, item]) =>
+      leaves(item, `${path}/${key}`),
+    );
+  }
+  return [path];
+}
+
+const holdsAValue = (doc: Fields) => (path: string) => {
+  let current: unknown = doc;
+  for (const part of path.slice(1).split("/")) {
+    if (current === null || typeof current !== "object") return false;
+    current = (current as Fields)[part];
+  }
+  return current !== undefined && leaves(current)[0] === "";
+};
+
+test("a check, a MongoDB list, a memory list and a projection agree", async () => {
+  const client = new MongoClient(MONGO_URL);
+  await client.connect();
+  const db = client.db(`qp_agreement_${process.pid}_${SEED}`);
+  try {
+    await db.dropDatabase();
+    const random = generator(SEED);
+    const here = await world(db, random);
+    let shown = 0;
+
+    for (let round = 0; round < ROUNDS; round++) {
+      const grants = Array.from(
+        { length: random.pick([1, 1, 2, 3]) },
+        (_, index) => withFields(random, grantOf(random, here, `g${index}`)),
+      );
+      const subject = { id: random.pick(PEOPLE) };
+      const contextOf = (held: readonly Grant[]) =>
+        createSystem({
+          permissions: [here.docs],
+          providers: [() => held],
+          storage: mongo(),
+        }).context({ subject });
+      const ctx = contextOf(grants);
+      const alone = grants.map((grant) => contextOf([grant]));
+      const spaceId = random.pick(SPACES);
+      const rows = here.documents.filter((row) => row.spaceId === spaceId);
+      const story = () =>
+        `QP_SEED=${SEED} round ${round}: ${subject.id} ${spaceId} ${JSON.stringify(grants)}`;
+
+      for (const key of ["docs.list", "docs.remove"] as const) {
+        const checked: string[] = [];
+        for (const row of rows) {
+          const answer = await ctx.check(key, spaceId, row._id);
+          if (answer.ok) checked.push(row._id);
+        }
+        checked.sort();
+        shown += checked.length;
+
+        const scope = await ctx.scope(key, spaceId);
+        const listed = scope.ok
+          ? await db
+              .collection<Row>("documents")
+              .aggregate<Row>([
+                { $match: { spaceId } },
+                ...(scope.query.stages ?? [{ $match: scope.query.filter }]),
+              ])
+              .toArray()
+          : [];
+        assertEquals(
+          listed.map((row) => row._id).sort(),
+          checked,
+          `${key}: the MongoDB list and the check, ${story()}`,
+        );
+        if (!scope.ok) continue;
+
+        const inMemory = memory().compile(scope.plan);
+        const kept: string[] = [];
+        for (const row of rows) {
+          const joined = new Map<string, readonly unknown[]>();
+          for (const relation of here.doc.relations.values()) {
+            joined.set(relation.id, await relation.source.load(row, spaceId));
+          }
+          if (inMemory(row, (relation) => joined.get(relation.id) ?? [])) {
+            kept.push(row._id);
+          }
+        }
+        assertEquals(
+          kept.sort(),
+          checked,
+          `${key}: the memory list and the check, ${story()}`,
+        );
+
+        if (key !== "docs.list") continue;
+        for (const row of rows) {
+          const projected = await scope.project(row);
+          assertEquals(
+            projected !== null,
+            checked.includes(row._id),
+            `the projection and the check, ${story()}`,
+          );
+          if (projected === null) continue;
+          const allowed = new Set<string>();
+          for (const single of alone) {
+            const own = await single.check("docs.read", spaceId, row._id);
+            if (own.ok) for (const path of leaves(own.doc)) allowed.add(path);
+          }
+          assertEquals(
+            leaves(projected).filter(holdsAValue(row)).sort(),
+            [...allowed].filter(holdsAValue(row)).sort(),
+            `the fields of ${row._id}, ${story()}`,
+          );
+        }
+      }
+    }
+    assert(shown > 0, "the grants never showed a document");
+  } finally {
+    await db.dropDatabase();
+    await client.close();
+  }
+});
