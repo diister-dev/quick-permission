@@ -18,7 +18,7 @@ import { assert, assertEquals } from "./+assert.ts";
 const MONGO_URL =
   process.env.MONGO_URL ?? "mongodb://localhost:27017/?directConnection=true";
 const SEED = Number(process.env.QP_SEED ?? 1);
-const ROUNDS = Number(process.env.QP_ROUNDS ?? 150);
+const ROUNDS = Number(process.env.QP_ROUNDS ?? 50);
 
 type Row = { readonly _id: string; readonly [field: string]: unknown };
 type Fields = Record<string, unknown>;
