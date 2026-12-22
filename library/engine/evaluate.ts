@@ -185,6 +185,11 @@ export function createEvaluator(
         if (!named) continue;
         if (known) {
           const doc = named.needsDoc ? await docOf(subject) : undefined;
+          if (named.needsDoc && (doc === null || doc === undefined)) {
+            return deny(
+              `forbidden when "${name}" holds, and no document tells`,
+            );
+          }
           if (named.holds(doc, context)) {
             return deny(`forbidden when "${name}" holds`);
           }

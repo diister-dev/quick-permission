@@ -1,5 +1,13 @@
 import { test } from "node:test";
-import { ALL, createSystem, type Grant, type GrantRejection } from "../mod.ts";
+import {
+  ALL,
+  action,
+  createSystem,
+  entity,
+  type Grant,
+  type GrantRejection,
+  permissions,
+} from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
 
@@ -391,4 +399,31 @@ test("ask: an untyped question from the outside never throws", async () => {
   assertEquals(await ctx.ask("users.read", ["user:*"]), true);
   assertEquals(await ctx.ask("users.nope", ["user:1"]), false);
   assertEquals(await ctx.ask("users.read", ["a", "b"]), false);
+});
+
+test("forbid: naming another parent does not lift the interdiction", async () => {
+  const folder = entity("folder", {});
+  const request = folder.child("request", {
+    load: (folderId, id) =>
+      folderId === "folder:1" && id === "request:1"
+        ? { _id: id, authorId: "user:1" }
+        : null,
+    conditions: { author: { owner: "authorId" } },
+  });
+  const requests = permissions(request, "requests", {
+    approve: action({ forbid: ["author"] }),
+  });
+  const system = createSystem({
+    permissions: [requests],
+    providers: [() => [requests.grant("approve", { on: ALL })]],
+  });
+  const check = async (id: string, ...path: [string, string]) =>
+    (
+      await system
+        .context({ subject: { id } })
+        .check("requests.approve", ...path)
+    ).ok;
+  assertEquals(await check("user:2", "folder:1", "request:1"), true);
+  assertEquals(await check("user:1", "folder:1", "request:1"), false);
+  assertEquals(await check("user:1", "folder:2", "request:1"), false);
 });

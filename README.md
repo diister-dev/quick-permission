@@ -450,7 +450,7 @@ Each key is `<prefix>.<name>`. Without a prefix, the names are the full keys.
 | `on` | `"self"` (default): the target is the document. `"parent"`: the target is the parent path, for a create. `"none"`: no target |
 | `fields` | `"doc"`: a check returns the document trimmed to the grant's `fields`. `"input"`: a check returns the input trimmed to the grant's `fields` |
 | `input` | `true`: a grant may carry an `input` condition, tested against the input of the check |
-| `forbid` | names of the entity's conditions that deny the action for every grant when they hold |
+| `forbid` | names of the entity's conditions that deny the action for every grant when they hold, or when the document they read is not found |
 | `targetConstraint` | default `true`: a grant that pins one document adds `{ [idField]: id }` to the list filter. `false` leaves it out |
 | `rules` | [custom rules](#custom-rules) |
 | `meta` | free metadata, returned by the [catalog](#catalog-and-introspection) |
