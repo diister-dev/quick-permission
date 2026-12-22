@@ -49,13 +49,19 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
   const lookup = (relation: RelationInfo): MongoStage => {
     const from = relation.collection ?? sameCollection;
     const only = present(relation.only) ? checked(relation.only) : undefined;
+    const alwaysSet =
+      relation.foreignField === "_id" ||
+      (!relation.via && relation.localField === "_id");
+    const joined = alwaysSet
+      ? only
+      : together(only, { [relation.foreignField]: { $ne: null } });
     if (!relation.via) {
       return {
         $lookup: {
           from,
           localField: relation.localField,
           foreignField: relation.foreignField,
-          ...(only && { pipeline: [{ $match: only }] }),
+          ...(joined && { pipeline: [{ $match: joined }] }),
           as: alias(relation),
         },
       };
@@ -72,7 +78,7 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
           {
             $match: {
               $expr: { $eq: [`$${relation.foreignField}`, "$$src"] },
-              ...only,
+              ...joined,
             },
           },
         ],

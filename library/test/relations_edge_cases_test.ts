@@ -317,7 +317,14 @@ test("edge: chained relation, the intermediate lookup is emitted even beside a r
         let: {
           src: { $arrayElemAt: ["$_user_of_participant._id", 0] },
         },
-        pipeline: [{ $match: { $expr: { $eq: ["$userId", "$$src"] } } }],
+        pipeline: [
+          {
+            $match: {
+              $expr: { $eq: ["$userId", "$$src"] },
+              userId: { $ne: null },
+            },
+          },
+        ],
         as: "_entreprise_members_of_user",
       },
     },

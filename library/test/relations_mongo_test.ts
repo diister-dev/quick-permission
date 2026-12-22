@@ -450,7 +450,14 @@ test("e2e case B: chain participant -> user -> entreprise_member", async () => {
             let: {
               src: { $arrayElemAt: ["$_user_of_participant._id", 0] },
             },
-            pipeline: [{ $match: { $expr: { $eq: ["$userId", "$$src"] } } }],
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: ["$userId", "$$src"] },
+                  userId: { $ne: null },
+                },
+              },
+            ],
             as: "_entreprise_members_of_user",
           },
         },
@@ -617,4 +624,76 @@ test("e2e security: a grant that pushes $where into a relation condition is reje
     rejections.every((rejection) => rejection.reason.includes("$where")),
     rejections.map((rejection) => rejection.reason).join("\n"),
   );
+});
+
+test("e2e: a document without the joined field is not joined to rows without it", async () => {
+  await withMongo(async ({ client, collName }) => {
+    const usersColl = `${collName}_users`;
+    const membersColl = `${collName}_members`;
+    try {
+      const coll = collectionOf(client, collName);
+      await coll.insertMany([
+        { _id: "participant:none", _type: "participant" },
+        { _id: "participant:null", _type: "participant", userId: null },
+        { _id: "participant:gone", _type: "participant", userId: "user:gone" },
+        { _id: "participant:ada", _type: "participant", userId: "user:ada" },
+      ]);
+      await collectionOf(client, usersColl).insertMany([{ _id: "user:ada" }]);
+      await collectionOf(client, membersColl).insertMany([
+        { _id: "em:none", status: "active" },
+        { _id: "em:null", userId: null, status: "active" },
+        { _id: "em:ada", userId: "user:ada", status: "active" },
+      ]);
+
+      const exposition = entity("exposition", {});
+      const participant = exposition.child("participant", {
+        load: (_exposition, id) => coll.findOne({ _id: id }),
+        relations: {
+          direct: {
+            localField: "userId",
+            foreignField: "userId",
+            foreignCollection: membersColl,
+            load: () => [],
+          },
+          user: {
+            localField: "userId",
+            foreignField: "_id",
+            foreignCollection: usersColl,
+            load: () => [],
+          },
+          chained: {
+            via: "user",
+            localField: "_id",
+            foreignField: "userId",
+            foreignCollection: membersColl,
+            load: () => [],
+          },
+        },
+      });
+      const set = permissions(participant, "participants", { list: action() });
+      for (const relation of ["direct", "chained"] as const) {
+        const scope = await createSystem({
+          permissions: [set],
+          providers: [
+            () => [
+              set.grant("list", {
+                on: ["exposition:X", ALL],
+                related: { [relation]: { status: "active" } },
+              }),
+            ],
+          ],
+        })
+          .context({ subject: { id: "user:lucas" } })
+          .scope("participants.list", "exposition:X");
+        assert(scope.ok);
+        assert(scope.query.stages, "expected stages");
+        assertEquals(await runPipeline(client, collName, scope.query.stages), [
+          "participant:ada",
+        ]);
+      }
+    } finally {
+      await dropQuietly(client, usersColl);
+      await dropQuietly(client, membersColl);
+    }
+  });
 });
