@@ -221,7 +221,14 @@ class $Exists extends BaseOperation<boolean> {
     _root?: boolean,
     leaf?: boolean,
   ): void {
-    if (!leaf) {
+    if (this.params === false) {
+      const present =
+        leaf === true &&
+        owner != null &&
+        Object.prototype.hasOwnProperty.call(owner, key as PropertyKey);
+      this.keep = !present;
+      this.done = present;
+    } else if (!leaf) {
       this.done = true;
       this.keep = !this.params;
     } else if (

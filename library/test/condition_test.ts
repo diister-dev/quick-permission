@@ -411,3 +411,13 @@ test("$nin refuses a document whose later array element holds the value", () => 
   assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: ["a", "c"] }), true);
   assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: [] }), true);
 });
+
+test("$exists false refuses an array where one element holds the field", () => {
+  const condition = { "shares.revokedAt": { $exists: false } };
+  assertEquals(holds(condition, { shares: [{ revokedAt: 1 }, {}] }), false);
+  assertEquals(holds(condition, { shares: [{}, { revokedAt: 1 }] }), false);
+  assertEquals(holds(condition, { shares: [null, { revokedAt: 1 }] }), false);
+  assertEquals(holds(condition, { shares: [{}, {}] }), true);
+  assertEquals(holds(condition, { shares: [] }), true);
+  assertEquals(holds(condition, {}), true);
+});
