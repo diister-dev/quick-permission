@@ -8,8 +8,10 @@ import {
   list,
   memory,
   permissions,
+  type RefConvention,
+  typedRefs,
 } from "../mod.ts";
-import { assertEquals } from "./+assert.ts";
+import { assert, assertEquals } from "./+assert.ts";
 
 type Workspace = { _id: string; archived: boolean };
 type Page = {
@@ -85,4 +87,30 @@ test("check: a condition is refused on a parent that does not exist", async () =
     (await active.check("pages.create", "workspace:none")).ok,
     false,
   );
+});
+
+test("scope: a grant on a part of the ids lists only these rows", async () => {
+  const some = contextWith(pages.grant("list", { on: [W1, "page:a*"] }));
+  const scope = await some.scope("pages.list", W1);
+  assert(scope.ok);
+  assertEquals(
+    pageRows.filter((row) => scope.query(row)).map((row) => row._id),
+    ["page:a1", "page:a2"],
+  );
+  assertEquals(await some.reach("pages.list", W1), "some");
+  assertEquals((await some.check("pages.read", W1, "page:b1")).ok, false);
+});
+
+test("scope: a partial target the convention cannot express is refused", async () => {
+  const { prefixOf: _prefixOf, ...withoutPrefix } = typedRefs;
+  const refs: RefConvention = withoutPrefix;
+  const note = entity("note", { refs, load: (id) => ({ _id: id }) });
+  const notes = permissions(note, "notes", { list: action() });
+  const ctx = createSystem({
+    permissions: [notes],
+    providers: [() => [notes.grant("list", { on: "note:a*" })]],
+  }).context({ subject: { id: "account:ada" } });
+  assertEquals((await ctx.scope("notes.list")).ok, false);
+  assertEquals(await ctx.reach("notes.list"), "some");
+  assertEquals((await ctx.check("notes.list", "note:a1")).ok, true);
 });

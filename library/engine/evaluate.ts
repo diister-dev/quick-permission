@@ -68,6 +68,10 @@ function satisfies(doc: unknown, condition: Condition): boolean {
   return doc !== null && doc !== undefined && holds(condition, doc);
 }
 
+function startingWith(prefix: string): Condition {
+  return { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` };
+}
+
 export function createEvaluator(
   compiled: Compiled,
   providers: Providers,
@@ -144,6 +148,10 @@ export function createEvaluator(
         const pinned = grant.on[subject.depth];
         if (pinned !== undefined && !refs.isWildcard(pinned)) {
           parts.push({ [subject.idField]: pinned });
+        } else if (!refs.covers(pinned, subject.wildcard)) {
+          const prefix = refs.prefixOf?.(pinned);
+          if (prefix === undefined) unlistable = `target ${pinned}`;
+          else parts.push({ [subject.idField]: startingWith(prefix) });
         }
       }
 

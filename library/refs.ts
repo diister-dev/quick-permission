@@ -5,12 +5,13 @@ export interface RefConvention {
   isOfType(ref: unknown, type: string): boolean;
   covers(held: unknown, asked: unknown): boolean;
   overlaps(a: unknown, b: unknown): boolean;
+  prefixOf?(wildcard: string): string | undefined;
 }
 
 const ANY = "*";
 const SEPARATOR = ":";
 
-function prefixOf(ref: string): string | null {
+function heldPrefix(ref: string): string | null {
   return ref.endsWith(ANY) ? ref.slice(0, -1) : null;
 }
 
@@ -39,7 +40,7 @@ export const typedRefs: RefConvention = {
   covers(held, asked) {
     if (held === ANY) return true;
     if (typeof held !== "string") return held === asked;
-    const prefix = prefixOf(held);
+    const prefix = heldPrefix(held);
     if (prefix === null) return held === asked;
     return typeof asked === "string" && asked.startsWith(prefix);
   },
@@ -47,13 +48,17 @@ export const typedRefs: RefConvention = {
   overlaps(a, b) {
     if (a === ANY || b === ANY) return true;
     if (typeof a !== "string" || typeof b !== "string") return a === b;
-    const left = prefixOf(a);
-    const right = prefixOf(b);
+    const left = heldPrefix(a);
+    const right = heldPrefix(b);
     if (left !== null && right !== null) {
       return left.startsWith(right) || right.startsWith(left);
     }
     if (left !== null) return b.startsWith(left);
     if (right !== null) return a.startsWith(right);
     return a === b;
+  },
+
+  prefixOf(wildcard) {
+    return heldPrefix(wildcard) ?? undefined;
   },
 };
