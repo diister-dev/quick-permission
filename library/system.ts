@@ -339,6 +339,9 @@ export function createSystem<
     ...compiled,
     context(bound) {
       const { subject, ...defaults } = bound;
+      if (typeof subject?.id !== "string") {
+        throw new Error("context: the subject needs a string id");
+      }
       const session: Session = { loader: createLoader(), cache: new Map() };
 
       const decide = (
@@ -347,7 +350,7 @@ export function createSystem<
         perCall?: CheckOptions,
       ): Promise<Decision> =>
         evaluator.decide(
-          { model, ids, facts: { subject, ids, ...defaults, ...perCall } },
+          { model, ids, facts: { ...defaults, ...perCall, subject, ids } },
           session,
         );
 

@@ -8,7 +8,7 @@ import {
   type GrantRejection,
   permissions,
 } from "../mod.ts";
-import { assert, assertEquals } from "./+assert.ts";
+import { assert, assertEquals, assertThrows } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
 
 function setup(grants: (fixture: ReturnType<typeof createFixture>) => Grant[]) {
@@ -452,4 +452,30 @@ test("a target longer than the key takes is refused, not cut short", async () =>
     (await untyped.check("platform.analytics.read", "exposition:1")).ok,
     false,
   );
+});
+
+test("a context keeps the subject it was bound with", async () => {
+  const { system, ctx } = setup(({ sets }) => [
+    sets.notes.grant("read", { on: ALL, when: ["author"] }),
+  ]);
+  const smuggled = {
+    at: new Date(),
+    subject: { id: "user:1" },
+    ids: ["note:n1"],
+  };
+  const answer = await ctx.check("notes.read", "note:n1", smuggled);
+  assertEquals(answer.ok, false);
+  const spread = system.context({ ...smuggled, subject: { id: "user:9" } });
+  assertEquals((await spread.check("notes.read", "note:n2")).ok, false);
+});
+
+test("a subject without an id has no context: it would own what nobody owns", () => {
+  const { system } = setup(() => []);
+  for (const subject of [undefined, null, {}, { id: undefined }, { id: 1 }]) {
+    assertThrows(
+      () => system.context({ subject: subject as never }),
+      Error,
+      "the subject needs a string id",
+    );
+  }
 });

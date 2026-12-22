@@ -655,7 +655,7 @@ its reasons. Within a context, a cached failure is not retried.
 ### Checking
 
 `system.context({ subject, input?, at?, ip? })` binds a subject for one
-request. A context caches loaded documents and cached provider results; make
+request, and throws when the subject has no string `id`. A context caches loaded documents and cached provider results; make
 a new one per request. There is no check outside a context.
 
 | Method | Answers |
