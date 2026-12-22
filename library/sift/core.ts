@@ -11,7 +11,6 @@ import {
   type Comparator,
   equals,
   isArray,
-  isProperty,
   isVanillaObject,
   type Key,
 } from "./utils.ts";
@@ -25,8 +24,7 @@ export interface Operation<TItem> {
     item: TItem,
     key?: Key,
     owner?: unknown,
-    root?: boolean,
-    leaf?: boolean,
+    element?: boolean,
   ): void;
 }
 
@@ -34,8 +32,7 @@ export type Tester = (
   item: unknown,
   key?: Key,
   owner?: unknown,
-  root?: boolean,
-  leaf?: boolean,
+  element?: boolean,
 ) => boolean;
 
 export interface NamedOperation {
@@ -99,7 +96,26 @@ export type Query<TItemSchema> =
 
 export type QueryOperators<TValue = unknown> = keyof ValueQuery<TValue>;
 
-// Walks each value at a key path for nested ops, e.g. { "person.address": { $eq: "x" } }.
+const ARRAY_INDEX = /^(0|[1-9]\d*)$/;
+
+const fieldOf = (item: object, key: string): unknown =>
+  key in Object.prototype && !Object.hasOwn(item, key)
+    ? undefined
+    : (item as Record<string, unknown>)[key];
+
+export const isScalar = (value: unknown): boolean =>
+  value === null ||
+  typeof value !== "object" ||
+  value instanceof Date ||
+  value instanceof RegExp ||
+  ArrayBuffer.isView(value) ||
+  "_bsontype" in value;
+
+// Walks the values a key path names, as MongoDB does: a path goes through the
+// subdocuments of an array, never through its scalars or its inner arrays, and
+// a condition is tried on each element of a final array, then on the array.
+// `element` marks a value taken out of an array, which is tried as it is: one
+// element of a final array has a numeric key, one named by its index a string.
 const walkKeyPathValues = (
   item: unknown,
   keyPath: Key[],
@@ -107,36 +123,48 @@ const walkKeyPathValues = (
   depth: number,
   key: Key | undefined,
   owner: unknown,
-): boolean | void => {
-  const currentKey = keyPath[depth];
-
-  // If array and currentKey is non-numeric / not own prop, fan out across elements.
-  // Falls through for cases like { $eq: [1, 2, 3] } against [1, 2, 3].
-  if (
-    isArray(item) &&
-    isNaN(Number(currentKey)) &&
-    !isProperty(item as object, currentKey)
-  ) {
-    for (let i = 0, { length } = item; i < length; i++) {
-      // Returning false from `next` terminates the walk — for operations,
-      // that means the search criterion was met.
-      if (!walkKeyPathValues(item[i], keyPath, next, depth, i, item)) {
+  element: boolean,
+): boolean => {
+  if (depth === keyPath.length) {
+    if (!element && isArray(item)) {
+      for (let i = 0, { length } = item; i < length; i++) {
+        if (!next(item[i], i, item, true)) return false;
+      }
+    }
+    return next(item, key, owner, element);
+  }
+  const currentKey = String(keyPath[depth]);
+  if (!element && isArray(item)) {
+    if (ARRAY_INDEX.test(currentKey) && Object.hasOwn(item, currentKey)) {
+      const at = item[Number(currentKey)];
+      const last = depth + 1 === keyPath.length;
+      if (
+        (last || !isScalar(at)) &&
+        !walkKeyPathValues(at, keyPath, next, depth + 1, currentKey, item, last)
+      ) {
         return false;
       }
     }
+    for (let i = 0, { length } = item; i < length; i++) {
+      const child = item[i];
+      if (isScalar(child) || isArray(child)) continue;
+      if (!walkKeyPathValues(child, keyPath, next, depth, i, item, false)) {
+        return false;
+      }
+    }
+    return true;
   }
-
-  if (depth === keyPath.length || item == null) {
-    return next(item, key, owner, depth === 0, depth === keyPath.length);
+  if (isScalar(item) || (isArray(item) && !ARRAY_INDEX.test(currentKey))) {
+    return next(undefined, currentKey, undefined, false);
   }
-
   return walkKeyPathValues(
-    (item as Record<string, unknown>)[currentKey as string],
+    fieldOf(item as object, currentKey),
     keyPath,
     next,
     depth + 1,
     currentKey,
     item,
+    false,
   );
 };
 
@@ -174,8 +202,7 @@ export abstract class BaseOperation<TParams, TItem = unknown>
     item: TItem,
     key?: Key,
     parent?: unknown,
-    root?: boolean,
-    leaf?: boolean,
+    element?: boolean,
   ): void;
 }
 
@@ -193,10 +220,11 @@ abstract class GroupOperation extends BaseOperation<unknown> {
   }
 
   override reset(): void {
-    this.keep = false;
     this.done = false;
+    this.keep = this.children.length > 0;
     for (let i = 0, { length } = this.children; i < length; i++) {
       this.children[i].reset();
+      if (!this.children[i].keep) this.keep = false;
     }
   }
 
@@ -204,23 +232,21 @@ abstract class GroupOperation extends BaseOperation<unknown> {
     item: unknown,
     key?: Key,
     owner?: unknown,
-    root?: boolean,
-    leaf?: boolean,
+    element?: boolean,
   ): void;
 
   protected childrenNext(
     item: unknown,
     key: Key | undefined,
     owner: unknown,
-    root: boolean,
-    leaf?: boolean,
+    element: boolean,
   ): void {
     let done = true;
     let keep = true;
     for (let i = 0, { length } = this.children; i < length; i++) {
       const childOperation = this.children[i];
       if (!childOperation.done) {
-        childOperation.next(item, key, owner, root, leaf);
+        childOperation.next(item, key, owner, element);
       }
       if (!childOperation.keep) {
         keep = false;
@@ -264,9 +290,9 @@ export class QueryOperation<TItem> extends GroupOperation {
     item: TItem,
     key?: Key,
     parent?: unknown,
-    root?: boolean,
+    element?: boolean,
   ): void {
-    this.childrenNext(item, key, parent, root ?? false);
+    this.childrenNext(item, key, parent, element ?? false);
   }
 }
 
@@ -285,7 +311,12 @@ export class NestedOperation extends GroupOperation {
     this.keyPath = keyPath;
   }
 
-  override next(item: unknown, key?: Key, parent?: unknown): void {
+  override next(
+    item: unknown,
+    key?: Key,
+    parent?: unknown,
+    element?: boolean,
+  ): void {
     walkKeyPathValues(
       item,
       this.keyPath,
@@ -293,6 +324,7 @@ export class NestedOperation extends GroupOperation {
       0,
       key,
       parent,
+      element ?? false,
     );
   }
 
@@ -300,10 +332,9 @@ export class NestedOperation extends GroupOperation {
     value: unknown,
     key: Key | undefined,
     owner: unknown,
-    root: boolean | undefined,
-    leaf: boolean | undefined,
+    element: boolean | undefined,
   ): boolean => {
-    this.childrenNext(value, key, owner, root ?? false, leaf);
+    this.childrenNext(value, key, owner, element ?? false);
     return !this.done;
   };
 }
@@ -333,14 +364,9 @@ export class EqualsOperation<TParam> extends BaseOperation<TParam> {
     this._test = createTester(this.params as unknown, this.options.compare);
   }
   next(item: unknown, key?: Key, parent?: unknown): void {
-    if (
-      !Array.isArray(parent) ||
-      Object.prototype.hasOwnProperty.call(parent, key as PropertyKey)
-    ) {
-      if (this._test(item, key, parent)) {
-        this.done = true;
-        this.keep = true;
-      }
+    if (this._test(item, key, parent)) {
+      this.done = true;
+      this.keep = true;
     }
   }
 }
@@ -370,6 +396,7 @@ export const numericalOperation = (
       return new EqualsOperation(
         ((b: unknown) => {
           const actualValue = b == null ? null : b;
+          if ((params == null) !== (actualValue === null)) return false;
           return (
             typeof comparable(actualValue) === typeofParams && test(actualValue)
           );

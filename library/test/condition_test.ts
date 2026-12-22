@@ -460,3 +460,85 @@ test("implies: an empty $and is not implied by an open condition", () => {
   assertEquals(implies({ status: "draft" }, { $and: [] }), false);
   assertEquals(implies({ $and: [] }, { $and: [] }), true);
 });
+
+const SHARES: readonly (readonly [string, unknown])[] = [
+  ["missing", {}],
+  ["null", { shares: null }],
+  ["none", { shares: [] }],
+  ["bob", { shares: [{ who: "bob" }] }],
+  ["eve", { shares: [{ who: "eve" }] }],
+  ["eve, bob", { shares: [{ who: "eve" }, { who: "bob" }] }],
+  ["one without", { shares: [{ who: "bob" }, {}] }],
+  ["null first", { shares: [null, { who: "bob" }] }],
+  ["scalars", { shares: ["bob"] }],
+  ["dates", { shares: [new Date(0)] }],
+  ["inner array", { shares: [[{ who: "bob" }]] }],
+  ["list of names", { shares: [{ who: ["eve", "bob"] }] }],
+];
+
+const heldBy = (condition: Record<string, unknown>): string[] =>
+  SHARES.flatMap(([name, doc]) => (holds(condition, doc) ? [name] : []));
+
+test("a path goes through the subdocuments of an array, never its scalars", () => {
+  assertEquals(heldBy({ "shares.who": "bob" }), [
+    "bob",
+    "eve, bob",
+    "one without",
+    "null first",
+    "list of names",
+  ]);
+  assertEquals(heldBy({ "shares.who": null }), [
+    "missing",
+    "null",
+    "one without",
+  ]);
+  assertEquals(heldBy({ "shares.who": { $exists: true } }), [
+    "bob",
+    "eve",
+    "eve, bob",
+    "one without",
+    "null first",
+    "list of names",
+  ]);
+  assertEquals(heldBy({ shares: { $elemMatch: { who: null } } }), [
+    "one without",
+    "inner array",
+  ]);
+});
+
+test("an operator and its negation are exact opposites, in every position", () => {
+  const pairs = [
+    [{ $in: ["bob"] }, { $nin: ["bob"] }],
+    [{ $in: [null] }, { $nin: [null] }],
+    [{ $in: [] }, { $nin: [] }],
+    [{ $eq: "bob" }, { $ne: "bob" }],
+    [{ $eq: null }, { $ne: null }],
+    [{ $exists: true }, { $exists: false }],
+    [{ $all: ["bob"] }, { $not: { $all: ["bob"] } }],
+    [{ $regex: "^b" }, { $not: { $regex: "^b" } }],
+  ] as const;
+  const every = SHARES.map(([name]) => name);
+  for (const field of ["shares", "shares.who"]) {
+    for (const [positive, negative] of pairs) {
+      const kept = heldBy({ [field]: positive });
+      const others = every.filter((name) => !kept.includes(name));
+      const label = `${field} ${JSON.stringify(positive)}`;
+      assertEquals(heldBy({ [field]: negative }), others, label);
+      assertEquals(heldBy({ [field]: { $not: positive } }), others, label);
+      assertEquals(heldBy({ $nor: [{ [field]: positive }] }), others, label);
+      assertEquals(heldBy({ [field]: { $not: negative } }), kept, label);
+      assertEquals(heldBy({ $nor: [{ [field]: negative }] }), kept, label);
+      assertEquals(
+        heldBy({ $nor: [{ [field]: { $not: positive } }] }),
+        kept,
+        label,
+      );
+    }
+  }
+});
+
+test("a comparison with null holds on null alone", () => {
+  assertEquals(holds({ a: { $gte: null } }, { a: [] }), false);
+  assertEquals(holds({ a: { $lte: null } }, { a: null }), true);
+  assertEquals(holds({ a: { $lte: null } }, {}), true);
+});

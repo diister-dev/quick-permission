@@ -57,10 +57,14 @@ function documentOf({ chance, pick, some }: Random, index: number): Row {
     ...(chance(0.8) && { authorId: pick([...PEOPLE, "user:gone", null]) }),
     ...(chance(0.8) && { readers: some(PEOPLE, 2) }),
     ...(chance(0.8) && {
-      shares: some(PEOPLE, 3).map((who) => ({
-        ...(chance(0.8) && { who }),
-        ...(chance(0.5) && { revokedAt: new Date(pick([1, 2])) }),
-      })),
+      shares: some(PEOPLE, 3).map((who) =>
+        chance(0.1)
+          ? pick([who, null])
+          : {
+              ...(chance(0.8) && { who }),
+              ...(chance(0.5) && { revokedAt: new Date(pick([1, 2])) }),
+            },
+      ),
     }),
   };
 }
@@ -76,26 +80,46 @@ function clause({ chance, pick, some }: Random): Condition {
     () => ({ tags: pick(["x", "y"]) }),
     () => ({ tags: { [pick(["$all", "$in", "$nin"])]: some(["x", "y"], 2) } }),
     () => ({ tags: { $size: pick([0, 1, 2]) } }),
-    () => ({ "shares.who": { [pick(["$ne", "$eq"])]: pick(PEOPLE) } }),
-    () => ({ "shares.who": { $in: some([...PEOPLE, null], 2) } }),
+    () => ({
+      "shares.who": { [pick(["$ne", "$eq"])]: pick([...PEOPLE, null]) },
+    }),
+    () => ({
+      [pick(["shares.who", "shares.0.who"])]: {
+        [pick(["$in", "$nin"])]: some([...PEOPLE, null], 2),
+      },
+    }),
+    () => ({ "shares.who": null }),
     () => ({ "shares.revokedAt": { $exists: chance(0.5) } }),
     () => ({ "shares.revokedAt": { $lte: new Date(1) } }),
-    () => ({ "shares.0.who": { $nin: some(PEOPLE, 2) }, shares: { $ne: [] } }),
     () => ({
       shares: {
         $elemMatch: { who: pick(PEOPLE), revokedAt: { $exists: false } },
       },
     }),
-    () => ({ "shares.who": { $nin: some(PEOPLE, 2) }, shares: { $ne: [] } }),
   ])();
 }
 
-function conditionOf(random: Random): Condition {
-  return random.chance(0.3)
-    ? {
-        [random.pick(["$and", "$or"])]: [clause(random), clause(random)],
-      }
-    : clause(random);
+function negated({ chance }: Random, condition: Condition): Condition {
+  const entries = Object.entries(condition);
+  const operators = entries.every(
+    ([, value]) =>
+      value !== null &&
+      typeof value === "object" &&
+      Object.keys(value)[0]?.startsWith("$"),
+  );
+  return operators && chance(0.6)
+    ? Object.fromEntries(
+        entries.map(([field, value]) => [field, { $not: value }]),
+      )
+    : { $nor: [condition] };
+}
+
+function conditionOf(random: Random, depth = 0): Condition {
+  const { chance, pick } = random;
+  const own = (): Condition =>
+    depth < 2 ? conditionOf(random, depth + 1) : clause(random);
+  if (chance(0.25)) return { [pick(["$and", "$or", "$nor"])]: [own(), own()] };
+  return chance(0.3) ? negated(random, own()) : clause(random);
 }
 
 const FIELD_LISTS = [
