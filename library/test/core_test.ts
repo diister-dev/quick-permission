@@ -427,3 +427,29 @@ test("forbid: naming another parent does not lift the interdiction", async () =>
   assertEquals(await check("user:1", "folder:1", "request:1"), false);
   assertEquals(await check("user:1", "folder:2", "request:1"), false);
 });
+
+test("a target longer than the key takes is refused, not cut short", async () => {
+  const { ctx } = setup(({ sets }) => [
+    sets.expositions.grant("read", { on: "exposition:1" }),
+    sets.platform.grant("analytics.read", {}),
+  ]);
+  const untyped = ctx as unknown as {
+    check(...args: unknown[]): Promise<{ ok: boolean }>;
+    could(...args: unknown[]): Promise<boolean>;
+    reach(...args: unknown[]): Promise<string>;
+  };
+  const on = ["expositions.read", "exposition:1"] as const;
+  assertEquals((await untyped.check(...on, undefined)).ok, true);
+  assertEquals((await untyped.check(...on, { at: new Date() })).ok, true);
+  assertEquals(await untyped.could(...on, undefined), true);
+
+  assertEquals((await untyped.check(...on, "participant:p1")).ok, false);
+  assertEquals((await untyped.check(...on, {}, "participant:p1")).ok, false);
+  assertEquals(await untyped.could(...on, "participant:p1"), false);
+  assertEquals(await untyped.reach(...on, "participant:p1"), "none");
+  assertEquals(await untyped.could("expositions.read", null), false);
+  assertEquals(
+    (await untyped.check("platform.analytics.read", "exposition:1")).ok,
+    false,
+  );
+});

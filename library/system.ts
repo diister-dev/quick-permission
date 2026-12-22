@@ -351,6 +351,13 @@ export function createSystem<
           session,
         );
 
+      const fits = (model: KeyModel, ids: readonly unknown[]): boolean =>
+        ids.every((id, index) =>
+          index < model.path.length
+            ? id === undefined || typeof id === "string"
+            : id === undefined,
+        );
+
       const padded = (model: KeyModel, ids: readonly unknown[]): string[] =>
         model.path.map((step, index) => {
           const id = ids[index];
@@ -370,8 +377,11 @@ export function createSystem<
           const model = modelOf(key);
           const size = model.path.length;
           const ids = args.slice(0, size);
-          const perCall = args[size] as CheckOptions | undefined;
-          if (ids.length !== size || !ids.every(isConcrete)) {
+          const perCall = (args[size] ?? undefined) as CheckOptions | undefined;
+          const surplus =
+            args.slice(size + 1).some((extra) => extra !== undefined) ||
+            (perCall !== undefined && !isRecord(perCall));
+          if (surplus || ids.length !== size || !ids.every(isConcrete)) {
             return {
               ok: false,
               reasons: [
@@ -391,11 +401,13 @@ export function createSystem<
 
         async could(key, ...ids) {
           const model = modelOf(key);
+          if (!fits(model, ids)) return false;
           return (await decide(model, padded(model, ids))).ok;
         },
 
         async reach(key, ...ids) {
           const model = modelOf(key);
+          if (!fits(model, ids)) return "none";
           const requested = padded(model, ids);
           const decision = await decide(model, requested);
           if (!decision.ok) return "none";
