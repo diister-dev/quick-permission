@@ -479,3 +479,32 @@ test("a subject without an id has no context: it would own what nobody owns", ()
     );
   }
 });
+
+test("entity: two things a grant restricts cannot share a name", () => {
+  const load = () => ({ _id: "x" });
+  const rows = {
+    localField: "_id",
+    foreignField: "folderId",
+    load: () => [],
+  };
+  const folder = entity("folder", { load });
+  const refused = (declare: () => unknown) =>
+    assertThrows(declare, Error, "names two things a grant can restrict");
+  refused(() => folder.child("folder", { load }));
+  refused(() =>
+    folder.child("file", {
+      load,
+      relations: { box: { ...rows, id: "folder" } },
+    }),
+  );
+  refused(() =>
+    entity("file", { load, relations: { me: { ...rows, id: "file" } } }),
+  );
+  refused(() =>
+    entity("file", {
+      load,
+      relations: { a: { ...rows, id: "links" }, b: { ...rows, id: "links" } },
+    }),
+  );
+  entity("folder", {}).child("folder", { load });
+});

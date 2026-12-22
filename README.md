@@ -485,7 +485,8 @@ console.log(reviewSystem.expand([reviews.grant("everything", { on: [W1, ALL] })]
 name all of them at once: a key declared twice, a list whose `read` is not an
 action, an include of an unknown key, an include that acts on a wider scope or
 under other entities, and a bundle cycle. Declaring a set already refuses a
-`forbid` that names no condition of the entity.
+`forbid` that names no condition of the entity, and declaring an entity refuses
+a name shared by a stored parent, the entity itself or a relation id.
 
 ```ts
 import { action, bundle, createSystem, entity, list, permissions } from "@diister/quick-permission";
