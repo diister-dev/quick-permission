@@ -356,9 +356,7 @@ export function createSystem<
 
       const fits = (model: KeyModel, ids: readonly unknown[]): boolean =>
         ids.every((id, index) =>
-          index < model.path.length
-            ? id === undefined || typeof id === "string"
-            : id === undefined,
+          index < model.path.length ? typeof id === "string" : id === undefined,
         );
 
       const padded = (model: KeyModel, ids: readonly unknown[]): string[] =>

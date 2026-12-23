@@ -133,3 +133,28 @@ test("cache: two paths never share a document, whatever their ids contain", asyn
     own.cacheKey?.({ id: "user:me" }, "files.read", ids);
   assertEquals(key("folder:1", "a/b") === key("folder:1/a", "b"), false);
 });
+
+test("entity.grants: an answer given for one key is not reused for another", async () => {
+  const file = entity("file", { load: (id) => ({ _id: id }) });
+  const files = permissions(file, "files", {
+    read: action(),
+    update: action(),
+  });
+  const asked: string[] = [];
+  const ctx = createSystem({
+    permissions: [files],
+    providers: [
+      file.grants("byKey", {
+        keys: ["files.*"],
+        for: ({ key, ids: [id] }) => {
+          asked.push(key);
+          return key === "files.update" ? [{ key, on: [id] }] : [];
+        },
+      }),
+    ],
+  }).context({ subject: { id: "user:me" } });
+  assertEquals((await ctx.check("files.read", "file:1")).ok, false);
+  assertEquals((await ctx.check("files.update", "file:1")).ok, true);
+  assertEquals((await ctx.check("files.update", "file:1")).ok, true);
+  assertEquals(asked, ["files.read", "files.update"]);
+});

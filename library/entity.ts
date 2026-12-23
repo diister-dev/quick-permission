@@ -400,10 +400,10 @@ function build(
         name: providerName,
         keys: grantsOptions.keys,
         targetType: root.refType,
-        cacheKey: (subject, _key, ids) => {
+        cacheKey: (subject, key, ids) => {
           const concrete = concreteIds(ids ?? [], length, refs);
           return concrete
-            ? `${providerName}::${subject.id}::${pathKey(concrete)}`
+            ? `${providerName}::${key}::${subject.id}::${pathKey(concrete)}`
             : undefined;
         },
         fetch: async (subject, key, ids, access) => {

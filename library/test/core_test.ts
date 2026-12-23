@@ -449,6 +449,9 @@ test("a target longer than the key takes is refused, not cut short", async () =>
   assertEquals(await untyped.could(...on, "participant:p1"), false);
   assertEquals(await untyped.reach(...on, "participant:p1"), "none");
   assertEquals(await untyped.could("expositions.read", null), false);
+  assertEquals(await untyped.could("expositions.read"), true);
+  assertEquals(await untyped.could("expositions.read", undefined), false);
+  assertEquals(await untyped.reach("expositions.read", undefined), "none");
   assertEquals(
     (await untyped.check("platform.analytics.read", "exposition:1")).ok,
     false,

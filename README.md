@@ -608,8 +608,8 @@ every question. An object provider can be skipped and cached:
 `entity.grants(name, { keys, for })` builds an object provider for grants that
 depend on one document of that entity. `for` receives `{ subject, key, ids,
 doc }`; `doc()` loads the document only when called. The provider is cached
-per subject and document, and gives nothing to a question that does not name
-one concrete document of that entity.
+per subject, key and document, so `for` may answer by key, and gives nothing
+to a question that does not name one concrete document of that entity.
 
 ```ts
 const orgMembers = workspace.grants("organisation-members", {
@@ -662,7 +662,7 @@ a new one per request. There is no check outside a context.
 | Method | Answers |
 | --- | --- |
 | `check(key, ...ids, options?)` | may the subject act on this document? `ids` must be concrete; a wildcard gives `ok: false` |
-| `could(key, ...ids)` | is there at least one document the subject may act on? Missing ids are wildcards |
+| `could(key, ...ids)` | is there at least one document the subject may act on? Ids left out are wildcards; an id given as `undefined` is refused, and so it is in `reach` |
 | `reach(key, ...ids)` | `"all"`, `"some"` or `"none"` |
 | `scope(key, ...parentIds)` | which rows of the list may the subject see? |
 | `ask(key, target, options?)` | `check` or `could` for a key known only at run time; never throws, an unknown key gives `false` |
@@ -907,7 +907,10 @@ narrower, never wider. A grant `asked` is covered by a held grant when:
 - every held condition (`where`, each `parents` and `related` entry) is
   implied by the asked one, in the sense of `implies`;
 - the asked `input` implies the held one;
-- the asked `when` keeps every held name (it may add some);
+- the asked `when` keeps every held name (it may add some). A named condition is
+  about whoever holds the grant: Ada, who may edit her own documents
+  (`when: ["author"]`), can hand that grant to Bob, and Bob then edits his
+  documents, not hers. List the key in `reserved` to forbid that hand-out;
 - a held `payload` is kept as is;
 - a held field list is kept or reduced; a grant without `fields` sees every
   field, so it is wider than any field list;

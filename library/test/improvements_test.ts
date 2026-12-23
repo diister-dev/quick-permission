@@ -428,7 +428,7 @@ test("resource grants: an entity provides the grants of its own documents", asyn
   assertEquals((await bob.check("folders.read", "folder:2")).ok, false);
   assertEquals(await bob.could("folders.read"), false);
   assertEquals(loads, []);
-  assertEquals(calls, 2);
+  assertEquals(calls, 5);
 
   const ada = system.context({ subject: { id: "user:1" } });
   assertEquals(
