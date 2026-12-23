@@ -572,6 +572,21 @@ test("$elemMatch looks at every array a path names", () => {
   assertEquals(holds(roles, split), true);
 });
 
+test("$elemMatch applies $size and $elemMatch to an inner array", () => {
+  const kept = (condition: Record<string, unknown>) =>
+    [[], [[]], [[1]], [[], [1]], [1]].filter((grid) =>
+      holds({ grid: { $elemMatch: condition } }, { grid }),
+    );
+  assertEquals(kept({ $size: 0 }), [[[]], [[], [1]]]);
+  assertEquals(kept({ $not: { $size: 0 } }), [[[1]], [[], [1]], [1]]);
+  assertEquals(kept({ $elemMatch: { $eq: 1 } }), [[[1]], [[], [1]]]);
+  assertEquals(kept({ $not: { $elemMatch: { $eq: 1 } } }), [
+    [[]],
+    [[], [1]],
+    [1],
+  ]);
+});
+
 test("a comparison with null holds on null alone", () => {
   assertEquals(holds({ a: { $gte: null } }, { a: [] }), false);
   assertEquals(holds({ a: { $lte: null } }, { a: null }), true);

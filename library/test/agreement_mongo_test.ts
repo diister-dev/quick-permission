@@ -75,6 +75,9 @@ function documentOf({ chance, pick, some }: Random, index: number): Row {
         lead,
       })),
     }),
+    ...(chance(0.5) && {
+      grid: some([0, 1, 2], 2).map((length) => some([1, 2], length)),
+    }),
   };
 }
 
@@ -110,6 +113,10 @@ function clause({ chance, pick, some }: Random): Condition {
         $elemMatch: { [pick(["$eq", "$ne"])]: pick([...PEOPLE, null]) },
       },
     }),
+    () => {
+      const inner = pick([{ $size: 0 }, { $elemMatch: { $eq: 1 } }]);
+      return { grid: { $elemMatch: chance(0.5) ? inner : { $not: inner } } };
+    },
     () => ({ "teams.members": { $size: pick([0, 1, 2]) } }),
     () => ({
       "teams.members": {

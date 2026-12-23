@@ -103,7 +103,7 @@ class $ElemMatch extends BaseOperation<Query<unknown>> {
       if (!this._onValues && isScalar(child)) continue;
       // Reset between elements: a passing element must satisfy ALL child ops on its own.
       this._queryOperation.reset();
-      this._queryOperation.next(child, i, item, true);
+      this._queryOperation.next(child, String(i), item, true);
       if (this._queryOperation.keep) {
         this.keep = true;
         this.done = true;
