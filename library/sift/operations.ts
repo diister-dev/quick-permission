@@ -97,22 +97,18 @@ class $ElemMatch extends BaseOperation<Query<unknown>> {
     element?: boolean,
   ): void {
     if (element && typeof key === "number") return;
-    if (isArray(item)) {
-      const onValues = this._onValues;
-      for (let i = 0, { length } = item; i < length; i++) {
-        const child = item[i];
-        if (!onValues && isScalar(child)) {
-          continue;
-        }
-        // Reset between elements: a passing element must satisfy ALL child ops on its own.
-        this._queryOperation.reset();
-        this._queryOperation.next(child, i, item, true);
-        this.keep = this.keep || this._queryOperation.keep;
+    if (!isArray(item)) return;
+    for (let i = 0, { length } = item; i < length; i++) {
+      const child = item[i];
+      if (!this._onValues && isScalar(child)) continue;
+      // Reset between elements: a passing element must satisfy ALL child ops on its own.
+      this._queryOperation.reset();
+      this._queryOperation.next(child, i, item, true);
+      if (this._queryOperation.keep) {
+        this.keep = true;
+        this.done = true;
+        return;
       }
-      this.done = true;
-    } else {
-      this.done = false;
-      this.keep = false;
     }
   }
 }

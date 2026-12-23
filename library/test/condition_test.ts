@@ -537,6 +537,41 @@ test("an operator and its negation are exact opposites, in every position", () =
   }
 });
 
+test("$elemMatch looks at every array a path names", () => {
+  const teams = (...members: unknown[]) => ({
+    teams: members.map((names) => ({ members: names })),
+  });
+  const bob = { $elemMatch: { $eq: "bob" } };
+  const inAny = { "teams.members": bob };
+  const inNone = { "teams.members": { $not: bob } };
+  const cases = [
+    [teams(["ann"], ["bob"]), true],
+    [teams(["bob"], ["ann"]), true],
+    [teams(["ann"], "bob", ["bob"]), true],
+    [teams(["ann"], ["eve"]), false],
+    [teams([], "bob"), false],
+    [teams(), false],
+  ] as const;
+  for (const [doc, held] of cases) {
+    const label = JSON.stringify(doc);
+    assertEquals(holds(inAny, doc), held, label);
+    assertEquals(holds(inNone, doc), !held, label);
+    assertEquals(holds({ $nor: [inAny] }, doc), !held, label);
+  }
+  const roles = {
+    "teams.roles": { $elemMatch: { who: "bob", level: 2 } },
+  };
+  const split = {
+    teams: [
+      { roles: [{ who: "bob", level: 1 }] },
+      { roles: [{ who: "ann", level: 2 }] },
+    ],
+  };
+  assertEquals(holds(roles, split), false);
+  split.teams[1].roles.push({ who: "bob", level: 2 });
+  assertEquals(holds(roles, split), true);
+});
+
 test("a comparison with null holds on null alone", () => {
   assertEquals(holds({ a: { $gte: null } }, { a: [] }), false);
   assertEquals(holds({ a: { $lte: null } }, { a: null }), true);

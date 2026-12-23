@@ -66,6 +66,15 @@ function documentOf({ chance, pick, some }: Random, index: number): Row {
             },
       ),
     }),
+    ...(chance(0.8) && {
+      teams: some(PEOPLE, 3).map((lead) => ({
+        ...(chance(0.8) && { members: some([...PEOPLE, null], 3) }),
+        ...(chance(0.8) && {
+          roles: some(PEOPLE, 2).map((who) => ({ who, level: pick([1, 2]) })),
+        }),
+        lead,
+      })),
+    }),
   };
 }
 
@@ -94,6 +103,25 @@ function clause({ chance, pick, some }: Random): Condition {
     () => ({
       shares: {
         $elemMatch: { who: pick(PEOPLE), revokedAt: { $exists: false } },
+      },
+    }),
+    () => ({
+      "teams.members": {
+        $elemMatch: { [pick(["$eq", "$ne"])]: pick([...PEOPLE, null]) },
+      },
+    }),
+    () => ({ "teams.members": { $size: pick([0, 1, 2]) } }),
+    () => ({
+      "teams.members": {
+        [pick(["$all", "$in", "$nin"])]: some([...PEOPLE, null], 2),
+      },
+    }),
+    () => ({
+      "teams.roles": { $elemMatch: { who: pick(PEOPLE), level: 2 } },
+    }),
+    () => ({
+      teams: {
+        $elemMatch: { "roles.who": pick(PEOPLE), members: { $ne: null } },
       },
     }),
   ])();
