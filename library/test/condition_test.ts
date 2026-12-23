@@ -621,6 +621,24 @@ test("values are compared within one type, as MongoDB does", () => {
   assertEquals(kept({ $type: "objectId" }), [4]);
 });
 
+test("a value without any readable field is refused at any depth", () => {
+  const map = new Map([["status", "draft"]]);
+  for (const odd of [map, new Set(["draft"]), Promise.resolve({})]) {
+    for (const condition of [
+      { $and: [odd] },
+      { status: "draft", $or: [{ $nor: [odd] }] },
+      { status: odd },
+      { status: { $not: odd } },
+      { shares: { $elemMatch: odd } },
+      { status: { $in: [odd] } },
+    ]) {
+      assert(conditionProblem(condition)?.startsWith("Unreadable value at $"));
+      assertThrows(() => validateCondition(condition));
+    }
+  }
+  assertEquals(conditionProblem({ at: new Date(), name: /a/, tags: [] }), null);
+});
+
 test("a comparison with null holds on null alone", () => {
   assertEquals(holds({ a: { $gte: null } }, { a: [] }), false);
   assertEquals(holds({ a: { $lte: null } }, { a: null }), true);

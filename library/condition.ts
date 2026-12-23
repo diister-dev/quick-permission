@@ -43,6 +43,16 @@ export function isCondition(value: unknown): value is Condition {
   return isRecord(value) && (isPlain(value) || Object.keys(value).length > 0);
 }
 
+function isReadable(value: object): boolean {
+  return (
+    Object.keys(value).length > 0 ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    ArrayBuffer.isView(value) ||
+    "_bsontype" in value
+  );
+}
+
 export function isEmpty(condition: Condition | undefined): boolean {
   return condition === undefined || Object.keys(condition).length === 0;
 }
@@ -100,7 +110,13 @@ function inspect(value: unknown, path: string): boolean {
     }
     return plain;
   }
-  if (!isPlain(value)) plain = false;
+  if (!isPlain(value)) {
+    if (!isReadable(value)) {
+      const kind = Object.prototype.toString.call(value).slice(8, -1);
+      throw new Error(`Unreadable value at ${path}: a ${kind} has no field`);
+    }
+    plain = false;
+  }
   for (const [key, nested] of Object.entries(value)) {
     if (key.startsWith("$") && !OPERATORS.has(key)) {
       throw new Error(
