@@ -143,19 +143,14 @@ test("input: a key the condition does not name never changes the answer", () => 
   assertEquals(refusals > 1000, true);
 });
 
-test("input and parents: a condition MongoDB would refuse is read by the check", async () => {
+test("input: a condition MongoDB would refuse is read by the check", async () => {
   const cases = [
     [{ mail: { $regex: "^[\\w-\\.]+@" } }, { mail: "a.b-c@x.fr" }],
     [{ city: { $regex: "\\u00c9" } }, { city: "É" }],
     [{ code: { $regex: "(?<=a+)b" } }, { code: "aab" }],
     [{ role: { $in: "member" } }, { role: "member" }],
   ] as const;
-  const room = entity("room", { load: () => cases[current][1] });
-  const desk = room.child("desk", { load: (_room, id) => ({ _id: id }) });
-  const desks = permissions(desk, "desks", { read: action() });
-  let current = 0;
-  for (const [index, [condition, held]] of cases.entries()) {
-    current = index;
+  for (const [condition, held] of cases) {
     const ctx = contextWith([
       invitations.grant("create", { on: ON, input: condition }),
     ]);
@@ -163,22 +158,6 @@ test("input and parents: a condition MongoDB would refuse is read by the check",
       (await ctx.check("invitations.create", ...ON, { input })).ok;
     assertEquals(await check(held), true);
     assertEquals(await check({}), false);
-    const under = createSystem({
-      permissions: [desks],
-      providers: [
-        () => [
-          desks.grant("read", {
-            on: ["room:1", "desk:1"],
-            parents: { room: condition },
-          }),
-        ],
-      ],
-    }).context({ subject: { id: "user:1" } });
-    assertEquals(
-      (await under.check("desks.read", "room:1", "desk:1")).ok,
-      true,
-    );
-    assertEquals((await under.scope("desks.read", "room:1")).ok, true);
   }
 });
 

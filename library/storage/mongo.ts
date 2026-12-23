@@ -1,5 +1,4 @@
 import { type Condition, together, validateCondition } from "../condition.ts";
-import { sharedPatterns } from "../pattern.ts";
 import {
   type Alternative,
   isUnrestricted,
@@ -39,7 +38,7 @@ function any(parts: readonly MongoFilter[]): MongoFilter {
 
 function checked(condition: Condition): Condition {
   validateCondition(condition);
-  return sharedPatterns(condition);
+  return condition;
 }
 
 const listOf = (value: unknown, whenList: unknown) => ({
@@ -122,10 +121,7 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
       ...(present(alternative.where) ? [checked(alternative.where)] : []),
       ...(alternative.through ?? []).map((step) => ({
         [alias(step.relation)]: {
-          $elemMatch: together(
-            step.relation.only && checked(step.relation.only),
-            checked(step.where),
-          ),
+          $elemMatch: together(step.relation.only, checked(step.where)),
         },
       })),
     ]);

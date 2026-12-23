@@ -314,10 +314,8 @@ export function admitGrant(
     if (!relation) return fail(`unknown relation "${name}"`);
     slots[relation.id] = condition;
   }
-  for (const [slot, condition] of Object.entries(slots)) {
-    const listed = !model.parents.has(slot);
-    const problem =
-      conditionProblem(condition) ?? (listed ? shapeProblem(condition) : null);
+  for (const condition of Object.values(slots)) {
+    const problem = conditionProblem(condition) ?? shapeProblem(condition);
     if (problem !== null) return fail(problem);
   }
   for (const name of when ?? []) {

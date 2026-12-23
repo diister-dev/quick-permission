@@ -763,20 +763,29 @@ list. The supported operators are `$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`,
 Any other operator is refused, among them the ones able to run code (`$where`,
 `$expr`, `$function`). A grant that holds one is refused when it enters
 (through `onGrantRejected` for a provider), and the storage adapters refuse a
-plan that holds one. A `where`, a `related` or the `rows` of a rule that the
-database could not read, or would read otherwise than a check, is refused the
-same way: `{ $in: "x" }`, an empty `$and`, an operator beside a plain field.
-`$type` takes one of `number`, `string`, `bool`, `array`, `null`, `date`,
-`objectId`, `object`. `parents` and `input` never reach the database and are not
-held to this.
+plan that holds one. A `where`, `parents`, `related` or the `rows` of a rule
+whose structure the database could not read is refused the same way:
+`{ $in: "x" }`, an empty `$and`, an operator beside a plain field. `$type`
+takes one of `number`, `string`, `bool`, `array`, `null`, `date`, `objectId`,
+`object`.
 
-MongoDB reads patterns with PCRE, a check with JavaScript. `mongo()` rewrites a
-pattern where the two differ (`$`, `.`, `\s`, the `s` flag, `\u00c9`,
-`[\w-.]`...), so a list keeps the rows a check accepts, and leaves the others
-as they are. A pattern that PCRE alone or JavaScript alone understands is
-refused: `\A`, `\Q`, `\p{L}` without the `u` flag, a script property, a
-lookbehind of variable length, a reference to a group that may not have
-matched, the `x` and `y` options.
+An `input` condition is only read by a check, and expects a body whose shape
+the application has already validated. As in MongoDB, a path does not enter a
+list inside a list: `{ "users.role": { $ne: "admin" } }` holds on
+`{ users: [[{ role: "admin" }]] }`.
+
+A check runs a pattern with JavaScript, a list hands it to MongoDB as it is
+written, and the two engines differ:
+
+- `$` also matches before a final newline in MongoDB;
+- the `s` flag of a `RegExp` is lost on the way to MongoDB;
+- `\s` covers Unicode spaces, such as the non-breaking one, in JavaScript only;
+- `\p{L}` needs the `u` flag in JavaScript, not in MongoDB;
+- MongoDB rejects `\u00c9`, `[\w-.]`, a lookbehind of variable length and the
+  `g` option, and with them the whole list.
+
+Keep to simple anchored patterns, such as `^invoice-`. A pattern JavaScript
+itself cannot read is refused with its grant.
 
 Values are compared within one type, as MongoDB does: numbers (`Long` and
 `bigint` included), dates, strings and ids are never equal to one another nor
@@ -1279,11 +1288,6 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   by hand.
 - **`ALL` is the string `"all"`.** An entity whose reference is literally
   `"all"` cannot be told apart from it in `set.grant`.
-- **A few characters are still matched differently by a list.** MongoDB takes an
-  emoji for one character, where a pattern without the `u` flag takes it for
-  two; with the `i` flag it folds `ſ` with `s` and the Kelvin sign with `k`; and
-  it does not take the line separators U+2028 and U+2029 for spaces or ends of
-  line.
 - **Two objects with the same fields in another order** are equal for a check,
   not for MongoDB.
 - **`typedRefs` keeps `*` for wildcards.** A wildcard is one `*` at the end. A

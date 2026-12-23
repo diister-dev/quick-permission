@@ -2,9 +2,12 @@ import { test } from "node:test";
 import {
   ALL,
   action,
+  bundle,
+  type Condition,
   createSystem,
   defineRule,
   entity,
+  external,
   type Grant,
   list,
   memory,
@@ -245,6 +248,56 @@ test("project: a list grant keeps its field list when read projects nothing", as
   const scope = await ctx.scope("files.list", W1);
   assert(scope.ok);
   assertEquals(await scope.project(pageRows[0]), { title: "Title of page:a1" });
+});
+
+test("grant: a malformed condition on a parent never reaches the parent's list", async () => {
+  const room = entity("room", { load: (id) => ({ _id: id, n: "x" }) });
+  const desk = room.child("desk", { load: (_room, id) => ({ _id: id }) });
+  const rooms = permissions(room, "rooms", { list: action() });
+  const desks = permissions(desk, "desks", {
+    create: action({ on: "parent" }),
+    open: bundle(["create", external("rooms.list")], { on: "parent" }),
+  });
+  const scopeOf = async (condition: Condition) => {
+    const ctx = createSystem({
+      permissions: [rooms, desks],
+      providers: [
+        () => [
+          { key: "desks.open", on: ["room:*"], parents: { room: condition } },
+          { key: "rooms.list", on: ["room:1"] },
+        ],
+      ],
+    }).context({ subject: { id: "account:ada" } });
+    const scope = await ctx.scope("rooms.list");
+    assert(scope.ok);
+    return scope.query.filter;
+  };
+  assertEquals(await scopeOf({ n: { $in: "x" } }), { _id: "room:1" });
+  assertEquals(await scopeOf({ n: "x" }), {
+    $or: [{ _id: "room:1" }, { n: "x" }],
+  });
+});
+
+test("scope: a pattern reaches the query as it was written", async () => {
+  const note = entity("note", { load: (id) => ({ _id: id, text: "É\n" }) });
+  const notes = permissions(note, "notes", { list: action() });
+  const patterns = [
+    { $regex: "\\u00c9$" },
+    { $regex: "^[\\w-\\.]+@", $options: "i" },
+    /(?<=a+)b/g,
+    /^a.b$/s,
+    { $not: /\s/ },
+    { $eq: /x/ },
+  ];
+  for (const text of patterns) {
+    const ctx = createSystem({
+      permissions: [notes],
+      providers: [() => [notes.grant("list", { on: ALL, where: { text } })]],
+    }).context({ subject: { id: "account:ada" } });
+    const scope = await ctx.scope("notes.list");
+    assert(scope.ok);
+    assertEquals(scope.query, { filter: { text }, stages: null });
+  }
 });
 
 test("an empty reference stands for nothing", async () => {

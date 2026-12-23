@@ -1,5 +1,4 @@
 import { type Condition, isCondition, isRecord } from "./condition.ts";
-import { sharedPattern } from "./pattern.ts";
 import { bsonType } from "./sift/utils.ts";
 
 const GROUPS: ReadonlySet<string> = new Set(["$and", "$or", "$nor"]);
@@ -53,14 +52,6 @@ function checkName(name: string, at: Place): void {
   if (name === "_bsontype") fail(at, "the driver keeps this name for itself");
 }
 
-function checkPattern(source: string, flags: string, at: Place): void {
-  try {
-    sharedPattern(source, flags);
-  } catch (error) {
-    fail(at, error instanceof Error ? error.message : String(error));
-  }
-}
-
 function checkValue(value: unknown, at: Place): void {
   if (typeof value === "function" || typeof value === "symbol") {
     fail(at, `a ${typeof value} is no value`);
@@ -73,10 +64,7 @@ function checkValue(value: unknown, at: Place): void {
     if (Number.isNaN(value.getTime())) fail(at, "the date is invalid");
     return;
   }
-  if (value instanceof RegExp) {
-    checkPattern(value.source, value.flags, at);
-    return;
-  }
+  if (value instanceof RegExp) return;
   if (isBson(value) || ArrayBuffer.isView(value)) return;
   if (Array.isArray(value)) {
     for (const [index, item] of value.entries()) {
@@ -112,9 +100,10 @@ function checkRegex(operators: Condition, at: Place): void {
   if ($options !== undefined && typeof $options !== "string") {
     fail(at, "$options needs a text");
   }
-  if (typeof $regex === "string") checkPattern($regex, $options ?? "", at);
-  else if (!($regex instanceof RegExp)) fail(at, "$regex needs a pattern");
-  else checkPattern($regex.source, $options ?? $regex.flags, at);
+  if (typeof $regex !== "string" && !($regex instanceof RegExp)) {
+    fail(at, "$regex needs a pattern");
+  }
+  new RegExp($regex, $options);
 }
 
 function checkElements(value: unknown, at: Place): void {
@@ -128,7 +117,9 @@ function checkOperators(value: unknown, at: Place): void {
   for (const [operator, operand] of Object.entries(value)) {
     const here = under(at, operator);
     if (COMPARISONS.has(operator)) {
-      if (operand instanceof RegExp) fail(here, "use $regex for a pattern");
+      if (operand instanceof RegExp && operator !== "$eq") {
+        fail(here, "a pattern has no order and no opposite, use $not");
+      }
       checkValue(operand, here);
     } else if (["$in", "$nin", "$all"].includes(operator)) {
       checkList(operator, operand, here);
@@ -180,9 +171,9 @@ function checkFields(value: unknown, at: Place): void {
   }
 }
 
-// A list hands every grant's condition to MongoDB in one query: one that the
-// database cannot read, or reads otherwise than a check, is refused up front. A
-// condition on a parent or on the input never leaves the process.
+// A list hands every grant's condition to MongoDB in one query: one whose
+// structure the database cannot read is refused up front. The condition on a
+// parent counts too, a bundle may include the list of that parent.
 export function shapeProblem(condition: unknown): string | null {
   try {
     checkFields(condition, { path: "$", depth: 0 });
