@@ -290,16 +290,21 @@ export function createProviders(
     report: reject,
 
     consult(cache, subject, key, ids, access) {
-      const consulted = providers.filter(
-        (provider) =>
-          typeof provider === "function" ||
-          (handlesKey(provider, key) && handlesTarget(provider, ids)),
-      );
-      return Promise.all(
-        consulted.map((provider) =>
-          invoke(cache, provider, subject, key, ids, access),
-        ),
-      );
+      const outcomes: (Outcome | Promise<Outcome>)[] = [];
+      for (const provider of providers) {
+        try {
+          const consulted =
+            typeof provider === "function" ||
+            (handlesKey(provider, key) && handlesTarget(provider, ids));
+          if (!consulted) continue;
+        } catch (error) {
+          const name = names.get(provider) ?? "provider";
+          outcomes.push(failed(name, subject, key, ids, error));
+          continue;
+        }
+        outcomes.push(invoke(cache, provider, subject, key, ids, access));
+      }
+      return Promise.all(outcomes);
     },
 
     expansionFor(outcome, key) {

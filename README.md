@@ -648,8 +648,8 @@ console.log((await ada.check("workspaces.create", { input: { organisationId: ACM
 // true
 ```
 
-A provider error never grants a right. A provider whose `fetch` or `cacheKey`
-throws contributes no grant; the others are still used, the error reaches
+A provider error never grants a right. A provider whose `matches`, `fetch` or
+`cacheKey` throws contributes no grant; the others are still used, the error reaches
 `onError`, and a denied result lists `provider <name> failed: <message>` in
 its reasons. Within a context, a cached failure is not retried.
 

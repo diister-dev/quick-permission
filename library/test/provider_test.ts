@@ -328,6 +328,30 @@ test("a provider that returns no list counts as failed, the others are still use
   }
 });
 
+test("a provider whose matches throws counts as failed, the others are still used", async () => {
+  const errors: ErrorEvent[] = [];
+  const sys = systemWith(
+    [
+      {
+        name: "broken",
+        matches: () => {
+          throw new Error("no table");
+        },
+        fetch: () => [posts.grant("read", { on: ALL })],
+      },
+      () => [posts.grant("read", { on: "post:1" })],
+    ],
+    { onError: (event) => errors.push(event) },
+  );
+  const ctx = sys.context({ subject });
+  assertEquals((await ctx.check("posts.read", "post:1")).ok, true);
+  assertEquals(await ctx.ask("posts.read", "post:2"), false);
+  const refused = await ctx.check("posts.read", "post:2");
+  assert(!refused.ok);
+  assert(refused.reasons.includes("provider broken failed: no table"));
+  assertEquals(errors.length, 3);
+});
+
 test("a provider may return any iterable of grants", async () => {
   const grant = posts.grant("read", { on: "post:1" });
   const failing = function* () {
