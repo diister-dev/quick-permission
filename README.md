@@ -787,9 +787,18 @@ written, and the two engines differ:
 Keep to simple anchored patterns, such as `^invoice-`. A pattern JavaScript
 itself cannot read is refused with its grant.
 
-Values are compared within one type, as MongoDB does: numbers (`Long` and
-`bigint` included), dates, strings and ids are never equal to one another nor
-ordered together.
+Values are compared within one type, as MongoDB does: numbers (`Long`,
+`Decimal128` and `bigint` included), dates, strings and ids are never equal to
+one another nor ordered together. An object given as a value is compared with
+the order of its keys: `{ size: { x: 1, y: 2 } }` does not hold on
+`{ size: { y: 2, x: 1 } }`; name the fields (`"size.x"`) when their order may
+change. A pattern stands on its own (`{ name: /^a/ }`), in `$regex`, `$in`,
+`$nin`, `$all` or `$not`; under `$eq` it is a stored pattern to be equal to, and
+`$ne` refuses it.
+
+The meaning of the operators, and that `implies` never answers `true` wrongly,
+are proved on a formal model. `test/model_test.ts` compares the code and
+MongoDB with verdicts computed from that model.
 
 `implies(narrow, wide)` tells whether a condition is at least as strict as
 another. It is the test delegation uses. It answers `true` when every clause

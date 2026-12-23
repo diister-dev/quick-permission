@@ -1,7 +1,12 @@
-import { type Condition, isCondition, isRecord } from "./condition.ts";
-import { bsonType } from "./sift/utils.ts";
+import { bsonType, isRecord } from "./bson.ts";
+import {
+  type Condition,
+  GROUPS,
+  holdsOperators,
+  isCondition,
+  TYPES,
+} from "./matcher.ts";
 
-const GROUPS: ReadonlySet<string> = new Set(["$and", "$or", "$nor"]);
 const COMPARISONS: ReadonlySet<string> = new Set([
   "$eq",
   "$ne",
@@ -9,16 +14,6 @@ const COMPARISONS: ReadonlySet<string> = new Set([
   "$gte",
   "$lt",
   "$lte",
-]);
-const TYPES: ReadonlySet<unknown> = new Set([
-  "number",
-  "string",
-  "bool",
-  "array",
-  "null",
-  "date",
-  "objectId",
-  "object",
 ]);
 
 // MongoDB takes 200 levels; a list wraps the condition of a grant in a few.
@@ -37,14 +32,6 @@ function under(place: Place, step: string | number): Place {
 
 function isBson(value: object): boolean {
   return bsonType(value) !== undefined;
-}
-
-function holdsOperators(value: unknown): value is Condition {
-  return (
-    isRecord(value) &&
-    !isBson(value) &&
-    Object.keys(value).some((key) => key.startsWith("$"))
-  );
 }
 
 function checkName(name: string, at: Place): void {

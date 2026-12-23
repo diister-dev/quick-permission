@@ -12,6 +12,8 @@ library/
   grant.ts          the grant shape and the provider types
   compile.ts        catalogue validation, grant admission, bundle expansion
   condition.ts      the condition language
+  matcher.ts        what a condition means on a document
+  bson.ts           how MongoDB compares two values
   fields.ts         field selections
   refs.ts           reference convention
   rule.ts           custom rules
@@ -19,7 +21,6 @@ library/
   system.ts         createSystem, compilePermissions, the context
   engine/           model, loader, providers, evaluate
   storage/          plan, mongo, memory
-  sift/             vendored third-party library, left unchanged
   test/             one file per behaviour, run by bun, node and deno
 ```
 

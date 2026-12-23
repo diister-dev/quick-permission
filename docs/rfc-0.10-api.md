@@ -297,7 +297,9 @@ library/
   permissions.ts    action, list, bundle, sets, grant building
   grant.ts          the grant shape and the provider types
   compile.ts        catalogue validation, grant admission, bundle expansion
-  condition.ts      the condition language: validation, in-memory evaluation, implication
+  condition.ts      the condition language: validation, compiled conditions, implication
+  matcher.ts        what a condition means on a document, in memory
+  bson.ts           how MongoDB compares two values
   fields.ts         field selections: projection, union, inclusion
   refs.ts           reference convention, `type:id` by default
   rule.ts           `defineRule`
@@ -305,7 +307,6 @@ library/
   system.ts         `createSystem`, `compilePermissions`, the context
   engine/           model.ts, loader.ts (cache, batching), providers.ts, evaluate.ts
   storage/          plan.ts, mongo.ts, memory.ts
-  sift/             vendored third-party library, unchanged
 ```
 
 The engine is written directly around entities and paths: no translation to an intermediate schema, no three kinds of target, no per-key expansion callback (a bundle's reach is computed once from its includes, and the catalogue reports it as `expandsTo`). Nothing under `engine/` imports an adapter; it only imports the plan types from `storage/plan.ts`.
