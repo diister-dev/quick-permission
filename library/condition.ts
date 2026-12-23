@@ -270,12 +270,12 @@ function valueImplies(
   );
 }
 
-function isWellFormed(condition: unknown, keys: KeyOrder): boolean {
+export function testProblem(condition: unknown, keys: KeyOrder): string | null {
   try {
     compileCondition(condition, keys);
-    return true;
-  } catch {
-    return false;
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
   }
 }
 
@@ -288,7 +288,8 @@ export function implies(
 ): boolean {
   if (wide === undefined) return true;
   if (!isCondition(wide) || !isCondition(narrow)) return false;
-  if (!isWellFormed(wide, keys) || !isWellFormed(narrow, keys)) return false;
+  if (testProblem(wide, keys) !== null) return false;
+  if (testProblem(narrow, keys) !== null) return false;
   const reading: Reading = { keys };
   const held = clausesOf(narrow);
   return clausesOf(wide).every(([field, value]) =>

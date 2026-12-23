@@ -380,7 +380,7 @@ console.log(longEnough.name, typeof longEnough.rows);
 | `result.data` (filtered document) | `result.doc` / `result.input` of `check`; `scope.project(doc)` for a list |
 | `result.matchedGrants` | `result.grants` |
 | `sys.can(subject, key, target)` | `sys.context({ subject }).check(...)` |
-| `ctx.can(variableKey, target)` | `ctx.ask(variableKey, target)` |
+| `ctx.can(variableKey, target)` | `ctx.ask(variableKey, target)`, with concrete ids; a wildcard gives `false` |
 | `ctx.preseed(resource, docs, { dedupKey })` | `ctx.seed(entity, docs, ...parentIds)` |
 | `ctx.preseed(indirect, docs, { dedupKey, value })` | `ctx.seedRelated(entity, relation, rows, ...ids)` per document |
 | `ctx.dumpGrants()` | `ctx.heldGrants()` |

@@ -158,10 +158,7 @@ test("bundle: an included key that cannot honour a restriction is dropped", asyn
     false,
   );
   assertEquals(
-    await ctx.ask("expositions.participants.delete", [
-      "exposition:1",
-      "participant:*",
-    ]),
+    await ctx.could("expositions.participants.delete", "exposition:1"),
     false,
   );
   const dropped = rejections.map(

@@ -356,7 +356,10 @@ export function createSystem<
 
       const fits = (model: KeyModel, ids: readonly unknown[]): boolean =>
         ids.every((id, index) =>
-          index < model.path.length ? typeof id === "string" : id === undefined,
+          index < model.path.length
+            ? typeof id === "string" &&
+              (refs.isWildcard(id) || !refs.isWildcard(ids[index - 1]))
+            : id === undefined,
         );
 
       const padded = (model: KeyModel, ids: readonly unknown[]): string[] =>
@@ -489,12 +492,8 @@ export function createSystem<
 
         async ask(key, target, perCall) {
           const model = catalogue.get(key);
-          if (!model) return false;
           const ids = idsOf(target);
-          if (
-            ids.length !== model.path.length ||
-            !ids.every((id): id is string => typeof id === "string")
-          ) {
+          if (ids.length !== model?.path.length || !ids.every(isConcrete)) {
             return false;
           }
           return (await decide(model, ids, perCall)).ok;

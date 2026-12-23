@@ -578,8 +578,8 @@ delegation (code `invalid`). It is refused when:
 - the key is unknown;
 - the target is missing, has the wrong length, or a segment of the wrong
   type;
-- `where`, `input`, a value of `parents` or `related` is not a condition, or
-  holds a forbidden operator or an undefined value;
+- `where`, `input`, a value of `parents` or `related` is not a condition, is
+  malformed, or holds a forbidden operator or an undefined value;
 - `where` is set on a key that does not act on a document with a `load`, a
   name in `parents` is not a stored parent of the key, a name in `related` is
   not a relation of its entity;
@@ -662,10 +662,10 @@ a new one per request. There is no check outside a context.
 | Method | Answers |
 | --- | --- |
 | `check(key, ...ids, options?)` | may the subject act on this document? `ids` must be concrete; a wildcard gives `ok: false` |
-| `could(key, ...ids)` | is there at least one document the subject may act on? Ids left out are wildcards; an id given as `undefined` is refused, and so it is in `reach` |
+| `could(key, ...ids)` | is there at least one document the subject may act on? Ids left out are wildcards; an id given as `undefined`, or a concrete id under a wildcard, is refused, and so it is in `reach` |
 | `reach(key, ...ids)` | `"all"`, `"some"` or `"none"` |
 | `scope(key, ...parentIds)` | which rows of the list may the subject see? |
-| `ask(key, target, options?)` | `check` or `could` for a key known only at run time; never throws, an unknown key gives `false` |
+| `ask(key, target, options?)` | `check` for a key known only at run time, as a boolean; never throws, an unknown key or a wildcard gives `false` |
 
 `check` returns `{ ok: true, grants, doc?, input? }`, or `{ ok: false,
 reasons }`. `grants` lists the `id` of every grant that passed. `doc` is the

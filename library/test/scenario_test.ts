@@ -299,10 +299,8 @@ test("scenario: an administrator holds the whole catalogue through one provider"
   const users = await app.listUsers(session);
   assertEquals(users.length, 3);
   assertEquals(users[0].notes, "vip");
-  for (const entry of app.system.catalog()) {
-    const wildcard =
-      entry.path.length === 0 ? undefined : entry.path.map(() => "*");
-    assertEquals(await ctx.ask(entry.key, wildcard), true, entry.key);
+  for (const key of app.system.keys) {
+    assertEquals(await ctx.could(key), true, key);
   }
   assertEquals(app.rejections, []);
 });

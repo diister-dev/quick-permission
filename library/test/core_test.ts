@@ -397,9 +397,31 @@ test("parents: a grant may constrain the parent document", async () => {
 test("ask: an untyped question from the outside never throws", async () => {
   const { ctx } = setup(({ sets }) => [sets.users.grant("read", { on: ALL })]);
   assertEquals(await ctx.ask("users.read", "user:1"), true);
-  assertEquals(await ctx.ask("users.read", ["user:*"]), true);
   assertEquals(await ctx.ask("users.nope", ["user:1"]), false);
   assertEquals(await ctx.ask("users.read", ["a", "b"]), false);
+});
+
+test("ask: a wildcard in an id from the outside is never a yes", async () => {
+  const { ctx } = setup(({ sets }) => [sets.users.grant("read", { on: ALL })]);
+  for (const id of ["user:*", "user:1*", "*"]) {
+    assertEquals(await ctx.ask("users.read", id), false, id);
+    assertEquals((await ctx.check("users.read", id)).ok, false, id);
+  }
+});
+
+test("could and reach: a document is never named under a parent left open", async () => {
+  const { ctx } = setup(({ sets }) => [
+    sets.participants.grant("read", { on: ALL }),
+  ]);
+  const key = "expositions.participants.read";
+  for (const parent of ["exposition:*", "*"]) {
+    assertEquals(await ctx.could(key, parent, "participant:none"), false);
+    assertEquals(await ctx.reach(key, parent, "participant:none"), "none");
+  }
+  assertEquals(await ctx.could(key, "exposition:*", "participant:*"), true);
+  assertEquals(await ctx.reach(key, "exposition:*"), "all");
+  assertEquals(await ctx.reach(key, "exposition:1", "participant:*"), "all");
+  assertEquals(await ctx.could(key, "exposition:1", "participant:p1"), true);
 });
 
 test("forbid: naming another parent does not lift the interdiction", async () => {

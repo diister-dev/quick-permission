@@ -3,6 +3,7 @@ import {
   conditionProblem,
   isCondition,
   isRecord,
+  testProblem,
 } from "./condition.ts";
 import { shapeProblem } from "./condition-shape.ts";
 import type { Catalogue, EntityModel, KeyModel } from "./engine/model.ts";
@@ -324,8 +325,8 @@ export function admitGrant(
     }
   }
   if (input !== undefined) {
-    const forbidden = conditionProblem(input);
-    if (forbidden !== null) return fail(forbidden);
+    const problem = testProblem(input, "ignored");
+    if (problem !== null) return fail(problem);
     if (model.kind === "action" && !model.input) {
       return fail("an input constraint is set on a key that reads no input");
     }
