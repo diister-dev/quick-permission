@@ -1308,8 +1308,8 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   by hand.
 - **`ALL` is the string `"all"`.** An entity whose reference is literally
   `"all"` cannot be told apart from it in `set.grant`.
-- **Two objects with the same fields in another order** are equal for a check,
-  not for MongoDB.
+- **Two objects with the same fields in another order** are equal in an `input`
+  condition. In `where`, `parents` and `related` they differ, as in MongoDB.
 - **`typedRefs` keeps `*` for wildcards.** A wildcard is one `*` at the end. A
   grant on `"document:a**"`, `"document:*a"` or `"document:a*b"` is refused,
   so an id that holds a `*` needs another `RefConvention`.
