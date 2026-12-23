@@ -304,6 +304,52 @@ test("reach: a grant on one parent does not reach every parent", async () => {
   assertEquals(await every.reach("pages.create"), "all");
 });
 
+test("reach: a grant that covers every row is enough, whatever stands beside it", async () => {
+  const note = entity("note", {
+    load: (id) => ({ _id: id }),
+    conditions: { sure: { test: () => false, whenUnknown: "allow" } },
+  });
+  const own = defineRule({
+    name: "own",
+    when: "own",
+    perDocument: true,
+    check: () => false,
+  });
+  const notes = permissions(note, "notes", {
+    read: action({ rules: [own] }),
+  });
+  const every = notes.grant("read", { on: ALL });
+  const doubtful: Grant[] = [
+    notes.grant("read", { on: ALL, when: ["sure"] }),
+    { key: "notes.read", on: ["note:*"], when: ["own"] },
+  ];
+  for (const doubt of doubtful) {
+    const contextOf = (...grants: Grant[]) =>
+      createSystem({
+        permissions: [notes],
+        providers: [() => grants],
+      }).context({ subject: { id: "account:ada" } });
+    const alone = contextOf(doubt);
+    assertEquals(await alone.reach("notes.read"), "some");
+    assertEquals((await alone.scope("notes.read")).ok, false);
+
+    const beside = contextOf(doubt, every);
+    assertEquals(await beside.reach("notes.read"), "all");
+    const scope = await beside.scope("notes.read");
+    assert(scope.ok);
+    assertEquals(scope.query.filter, {});
+  }
+
+  const parent = contextWith(
+    pages.grant("read", {
+      on: ALL,
+      parents: { workspace: { archived: true } },
+    }),
+    pages.grant("read", { on: ALL }),
+  );
+  assertEquals(await parent.reach("pages.read"), "all");
+});
+
 test("check: a list given as the input is reduced to the granted fields", async () => {
   const ctx = contextWith(
     pages.grant("update", { on: [W1, ALL], fields: { title: true } }),

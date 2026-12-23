@@ -678,8 +678,8 @@ context for one check.
 
 - `"none"`: no grant passes;
 - `"all"`: the ids are all concrete and a grant passes, or at least one
-  passing grant covers every row with no condition, and no passing grant left
-  a condition undecided or carries a per-document rule;
+  passing grant covers every row by itself, with no condition, none left
+  undecided and no per-document rule;
 - `"some"`: a grant passes, but only for part of the rows, or for rows the
   library cannot tell without loading them (a `test` condition with
   `whenUnknown: "allow"`, a condition on a parent that was not named, a grant
@@ -703,7 +703,8 @@ of those parents (here, `workspaceId`) stays your job: the library does not
 know which field links a child to its parent. `scope` refuses (`ok: false`)
 when the parents are not concrete, and when a passing grant meets a
 per-document rule that declares no `rows`, or a condition only the document can
-decide (`whenUnknown: "allow"`, or a `forbid` without a row filter).
+decide (`whenUnknown: "allow"`, or a `forbid` without a row filter), unless
+another grant covers every row by itself.
 
 ```ts
 held.set("account:bob", [

@@ -412,12 +412,7 @@ export function createSystem<
           const requested = padded(model, ids);
           const decision = await decide(model, requested);
           if (!decision.ok) return "none";
-          if (requested.every(isConcrete)) return "all";
-          return decision.open &&
-            !decision.undecided &&
-            decision.unlistable === undefined
-            ? "all"
-            : "some";
+          return decision.open || requested.every(isConcrete) ? "all" : "some";
         },
 
         async scope(key, ...parents) {
