@@ -1,6 +1,6 @@
 import process from "node:process";
 import { test } from "node:test";
-import { type Db, MongoClient } from "mongodb";
+import { type Db, Long, MongoClient, ObjectId } from "mongodb";
 import {
   ALL,
   action,
@@ -45,6 +45,17 @@ function generator(seed: number) {
 type Random = ReturnType<typeof generator>;
 
 const STATUSES = ["draft", "live", null];
+const HEX = "64b000000000000000000001";
+const MARKS = [
+  1,
+  2,
+  Long.fromNumber(1),
+  new Date(1),
+  new Date(2),
+  "1",
+  HEX,
+  new ObjectId(HEX),
+];
 
 function documentOf({ chance, pick, some }: Random, index: number): Row {
   return {
@@ -75,6 +86,7 @@ function documentOf({ chance, pick, some }: Random, index: number): Row {
         lead,
       })),
     }),
+    ...(chance(0.8) && { mark: pick(MARKS) }),
     ...(chance(0.5) && {
       grid: some([0, 1, 2], 2).map((length) => some([1, 2], length)),
     }),
@@ -89,6 +101,12 @@ function clause({ chance, pick, some }: Random): Condition {
     () => ({ status: { $exists: chance(0.5) } }),
     () => ({ status: { $not: { $regex: "^d" } } }),
     () => ({ size: { [pick(["$gt", "$gte", "$lt", "$lte"])]: 1 } }),
+    () => ({ mark: pick(MARKS) }),
+    () => ({ mark: { [pick(["$ne", "$gt", "$gte", "$lt"])]: pick(MARKS) } }),
+    () => ({ mark: { [pick(["$in", "$nin"])]: some(MARKS, 2) } }),
+    () => ({
+      mark: { $type: pick(["number", "string", "date", "objectId", "object"]) },
+    }),
     () => ({ tags: pick(["x", "y"]) }),
     () => ({ tags: { [pick(["$all", "$in", "$nin"])]: some(["x", "y"], 2) } }),
     () => ({ tags: { $size: pick([0, 1, 2]) } }),

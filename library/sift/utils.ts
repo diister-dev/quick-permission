@@ -14,19 +14,56 @@ export const typeChecker = <TType>(type: string) => {
 const getClassName = (value: unknown): string =>
   Object.prototype.toString.call(value);
 
-export const comparable = (value: unknown): unknown => {
-  if (value instanceof Date) {
-    return value.getTime();
-  } else if (isArray(value)) {
-    return value.map(comparable);
-  } else if (
-    value != null &&
-    typeof (value as { toJSON?: unknown }).toJSON === "function"
-  ) {
-    return (value as { toJSON: () => unknown }).toJSON();
-  }
+type Typed = { readonly type: string; readonly value: unknown };
 
-  return value;
+const BSON_NUMBERS: ReadonlySet<unknown> = new Set(["Long", "Int32", "Double"]);
+
+const integerOrFloat = (value: object): number | bigint => {
+  const text = String(value);
+  return /^-?\d+$/.test(text) ? BigInt(text) : Number(text);
+};
+
+// The type MongoDB compares a value within, and the value to compare there. Two
+// values of different types are never equal nor ordered: a date is no number,
+// and an ObjectId is not the text of its hexadecimal form.
+export const typed = (value: unknown): Typed => {
+  if (value === null || value === undefined) return { type: "null", value };
+  if (typeof value === "bigint") return { type: "number", value };
+  if (typeof value !== "object") return { type: typeof value, value };
+  if (value instanceof Date) return { type: "date", value: value.getTime() };
+  if (isArray(value)) return { type: "array", value };
+  const bson = (value as { _bsontype?: unknown })._bsontype;
+  if (bson === "ObjectId" || bson === "ObjectID") {
+    return { type: "id", value: String(value) };
+  }
+  if (BSON_NUMBERS.has(bson)) {
+    return { type: "number", value: integerOrFloat(value) };
+  }
+  if (typeof (value as { toJSON?: unknown }).toJSON === "function") {
+    const json = (value as { toJSON: () => unknown }).toJSON();
+    return typeof bson === "string"
+      ? { type: bson, value: json }
+      : typed(json);
+  }
+  return { type: "object", value };
+};
+
+const ORDERED: ReadonlySet<string> = new Set([
+  "number",
+  "string",
+  "date",
+  "id",
+  "boolean",
+]);
+
+export const isLess = (a: unknown, b: unknown): boolean => {
+  const left = typed(a);
+  const right = typed(b);
+  return (
+    left.type === right.type &&
+    ORDERED.has(left.type) &&
+    (left.value as number) < (right.value as number)
+  );
 };
 
 export const coercePotentiallyNull = (value: unknown): unknown =>
@@ -61,37 +98,35 @@ export const isVanillaObject = (value: unknown): boolean => {
 };
 
 export const equals = (a: unknown, b: unknown): boolean => {
-  if (a == null && a == b) {
-    return true;
-  }
-  if (a === b) {
-    return true;
+  if (Object.is(a, b) || a === b) return true;
+  const left = typed(a);
+  const right = typed(b);
+  if (left.type !== right.type) return false;
+  if (left.type === "null") return true;
+  if (left.type === "number") {
+    return (
+      (left.value as number) == (right.value as number) ||
+      (Number.isNaN(left.value) && Number.isNaN(right.value))
+    );
   }
 
-  if (Object.prototype.toString.call(a) !== Object.prototype.toString.call(b)) {
-    return false;
+  if (isArray(left.value) && isArray(right.value)) {
+    const others = right.value;
+    return (
+      left.value.length === others.length &&
+      left.value.every((item, index) => equals(item, others[index]))
+    );
   }
-
-  if (isArray(a)) {
-    const arrB = b as unknown[];
-    if (a.length !== arrB.length) {
-      return false;
-    }
-    for (let i = 0, { length } = a; i < length; i++) {
-      if (!equals(a[i], arrB[i])) return false;
-    }
-    return true;
-  } else if (isObject(a)) {
-    const objA = a as Record<string, unknown>;
-    const objB = b as Record<string, unknown>;
-    if (Object.keys(objA).length !== Object.keys(objB).length) {
-      return false;
-    }
-    for (const key in objA) {
-      if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
-      if (!equals(objA[key], objB[key])) return false;
-    }
-    return true;
+  if (isObject(left.value) && isObject(right.value)) {
+    const objA = left.value as Record<string, unknown>;
+    const objB = right.value as Record<string, unknown>;
+    const keys = Object.keys(objA);
+    return (
+      keys.length === Object.keys(objB).length &&
+      keys.every(
+        (key) => Object.hasOwn(objB, key) && equals(objA[key], objB[key]),
+      )
+    );
   }
-  return false;
+  return left.value === right.value;
 };

@@ -16,7 +16,7 @@ import {
   type QueryOperation,
   type Tester,
 } from "./core.ts";
-import { comparable, isArray, type Key } from "./utils.ts";
+import { equals, isArray, isLess, type Key, typed } from "./utils.ts";
 
 // The exact opposite of a positive operator, whatever the array rules let that
 // operator see, a path with no value to try included.
@@ -321,35 +321,14 @@ export const $in = (
   name: string,
 ): $In => new $In(params, owneryQuery, options, name);
 
-export const $lt = numericalOperation(
-  (params) => (b) => b != null && (b as number) < (params as number),
-);
+export const $lt = numericalOperation((params) => (b) => isLess(b, params));
 export const $lte = numericalOperation(
-  (params) => (b) =>
-    b === params || (b != null && (b as number) <= (params as number)),
+  (params) => (b) => isLess(b, params) || equals(b, params),
 );
-export const $gt = numericalOperation(
-  (params) => (b) => b != null && (b as number) > (params as number),
-);
+export const $gt = numericalOperation((params) => (b) => isLess(params, b));
 export const $gte = numericalOperation(
-  (params) => (b) =>
-    b === params || (b != null && (b as number) >= (params as number)),
+  (params) => (b) => isLess(params, b) || equals(b, params),
 );
-
-export const $mod = (
-  modParams: number[],
-  owneryQuery: Query<unknown>,
-  options: Options,
-): EqualsOperation<unknown> => {
-  const [mod, equalsValue] = modParams;
-  return new EqualsOperation(
-    // EqualsOperation accepts a Tester; cast retains that contract.
-    ((b: unknown) =>
-      (comparable(b) as number) % mod === equalsValue) as unknown,
-    owneryQuery,
-    options,
-  );
-};
 
 export const $exists = (
   params: boolean,
@@ -377,12 +356,14 @@ export const $not = (
 ): $Not => new $Not(params as Query<unknown>, owneryQuery, options, name);
 
 const typeAliases: Record<string, (v: unknown) => boolean> = {
-  number: (v) => typeof v === "number",
+  number: (v) => typed(v).type === "number",
   string: (v) => typeof v === "string",
   bool: (v) => typeof v === "boolean",
   array: (v) => Array.isArray(v),
   null: (v) => v === null,
-  timestamp: (v) => v instanceof Date,
+  date: (v) => v instanceof Date,
+  objectId: (v) => typed(v).type === "id",
+  object: (v) => typed(v).type === "object",
 };
 
 export const $type = (

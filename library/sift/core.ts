@@ -7,7 +7,6 @@
 // TypeScript there — and the suite runs on Node to cover a second engine.
 
 import {
-  comparable,
   type Comparator,
   equals,
   isArray,
@@ -350,8 +349,7 @@ export const createTester = (a: unknown, compare: Comparator): Tester => {
       return result;
     };
   }
-  const comparableA = comparable(a);
-  return (b: unknown) => compare(comparableA, comparable(b));
+  return (b: unknown) => compare(a, b);
 };
 
 export class EqualsOperation<TParam> extends BaseOperation<TParam> {
@@ -378,36 +376,18 @@ export const createEqualsOperation = (
 ): EqualsOperation<unknown> =>
   new EqualsOperation(params, owneryQuery, options);
 
-export const numericalOperationCreator =
+export const numericalOperation =
   (
-    createNumericalOperation: OperationCreator<unknown>,
+    createTester: (value: unknown) => Tester,
   ): OperationCreator<unknown> =>
-  (params: unknown, owneryQuery: unknown, options: Options, name: string) => {
-    return createNumericalOperation(params, owneryQuery, options, name);
-  };
-
-export const numericalOperation = (
-  createTester: (value: unknown) => Tester,
-): OperationCreator<unknown> =>
-  numericalOperationCreator(
-    (params: unknown, owneryQuery: unknown, options: Options, name: string) => {
-      const typeofParams = typeof comparable(params);
-      const test = createTester(params);
-      return new EqualsOperation(
-        ((b: unknown) => {
-          const actualValue = b == null ? null : b;
-          if ((params == null) !== (actualValue === null)) return false;
-          return (
-            typeof comparable(actualValue) === typeofParams && test(actualValue)
-          );
-          // EqualsOperation accepts a Tester as params; cast retains that contract.
-        }) as unknown,
-        owneryQuery,
-        options,
-        name,
-      );
-    },
-  );
+  (params: unknown, owneryQuery: unknown, options: Options, name: string) =>
+    // EqualsOperation accepts a Tester as params; cast retains that contract.
+    new EqualsOperation(
+      createTester(params) as unknown,
+      owneryQuery,
+      options,
+      name,
+    );
 
 export type Options = {
   operations: {

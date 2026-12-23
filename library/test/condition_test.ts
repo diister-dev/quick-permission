@@ -587,6 +587,40 @@ test("$elemMatch applies $size and $elemMatch to an inner array", () => {
   ]);
 });
 
+test("values are compared within one type, as MongoDB does", () => {
+  class ObjectId {
+    readonly _bsontype = "ObjectId";
+    readonly hex: string;
+    constructor(hex: string) {
+      this.hex = hex;
+    }
+    toString(): string {
+      return this.hex;
+    }
+    toJSON(): string {
+      return this.hex;
+    }
+  }
+  const values = [5, 6n, new Date(5), "5", new ObjectId("5"), true, null];
+  const kept = (condition: unknown) =>
+    values.flatMap((at, index) =>
+      holds({ at: condition }, { at }) ? [index] : [],
+    );
+  assertEquals(kept({ $gt: 1 }), [0, 1]);
+  assertEquals(kept({ $lte: 5n }), [0]);
+  assertEquals(kept({ $gte: new Date(1) }), [2]);
+  assertEquals(kept({ $gt: "" }), [3]);
+  assertEquals(kept({ $gt: new ObjectId("4") }), [4]);
+  assertEquals(kept(new Date(5)), [2]);
+  assertEquals(kept("5"), [3]);
+  assertEquals(kept(new ObjectId("5")), [4]);
+  assertEquals(kept({ $ne: 5 }), [1, 2, 3, 4, 5, 6]);
+  assertEquals(kept({ $nin: ["5", new Date(5)] }), [0, 1, 4, 5, 6]);
+  assertEquals(kept({ $not: { $gt: 1 } }), [2, 3, 4, 5, 6]);
+  assertEquals(kept({ $type: "date" }), [2]);
+  assertEquals(kept({ $type: "objectId" }), [4]);
+});
+
 test("a comparison with null holds on null alone", () => {
   assertEquals(holds({ a: { $gte: null } }, { a: [] }), false);
   assertEquals(holds({ a: { $lte: null } }, { a: null }), true);
