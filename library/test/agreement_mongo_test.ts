@@ -18,6 +18,7 @@ import { assert, assertEquals } from "./+assert.ts";
 const MONGO_URL =
   process.env.MONGO_URL ?? "mongodb://localhost:27017/?directConnection=true";
 const SEED = Number(process.env.QP_SEED ?? 1);
+const LIMIT = { timeout: 60_000 };
 const ROUNDS = Number(process.env.QP_ROUNDS ?? 50);
 
 type Row = { readonly _id: string; readonly [field: string]: unknown };
@@ -294,106 +295,110 @@ const holdsAValue = (doc: Fields) => (path: string) => {
   return current !== undefined && leaves(current)[0] === "";
 };
 
-test("a check, a MongoDB list, a memory list and a projection agree", async () => {
-  const client = new MongoClient(MONGO_URL);
-  await client.connect();
-  const db = client.db(`qp_agreement_${process.pid}_${SEED}`);
-  try {
-    await db.dropDatabase();
-    const random = generator(SEED);
-    const here = await world(db, random);
-    let shown = 0;
+test(
+  "a check, a MongoDB list, a memory list and a projection agree",
+  LIMIT,
+  async () => {
+    const client = new MongoClient(MONGO_URL);
+    await client.connect();
+    const db = client.db(`qp_agreement_${process.pid}_${SEED}`);
+    try {
+      await db.dropDatabase();
+      const random = generator(SEED);
+      const here = await world(db, random);
+      let shown = 0;
 
-    for (let round = 0; round < ROUNDS; round++) {
-      const grants = Array.from(
-        { length: random.pick([1, 1, 2, 3]) },
-        (_, index) => withFields(random, grantOf(random, here, `g${index}`)),
-      );
-      const subject = { id: random.pick(PEOPLE) };
-      const contextOf = (held: readonly Grant[]) =>
-        createSystem({
-          permissions: [here.docs],
-          providers: [() => held],
-          storage: mongo(),
-        }).context({ subject });
-      const ctx = contextOf(grants);
-      const alone = grants.map((grant) => contextOf([grant]));
-      const spaceId = random.pick(SPACES);
-      const rows = here.documents.filter((row) => row.spaceId === spaceId);
-      const story = () =>
-        `QP_SEED=${SEED} round ${round}: ${subject.id} ${spaceId} ${JSON.stringify(grants)}`;
-
-      for (const key of ["docs.list", "docs.remove"] as const) {
-        const checked: string[] = [];
-        for (const row of rows) {
-          const answer = await ctx.check(key, spaceId, row._id);
-          if (answer.ok) checked.push(row._id);
-        }
-        checked.sort();
-        shown += checked.length;
-
-        const scope = await ctx.scope(key, spaceId);
-        const listed = scope.ok
-          ? await db
-              .collection<Row>("documents")
-              .aggregate<Row>([
-                { $match: { spaceId } },
-                ...(scope.query.stages ?? [{ $match: scope.query.filter }]),
-              ])
-              .toArray()
-          : [];
-        assertEquals(
-          listed.map((row) => row._id).sort(),
-          checked,
-          `${key}: the MongoDB list and the check, ${story()}`,
+      for (let round = 0; round < ROUNDS; round++) {
+        const grants = Array.from(
+          { length: random.pick([1, 1, 2, 3]) },
+          (_, index) => withFields(random, grantOf(random, here, `g${index}`)),
         );
-        if (!scope.ok) continue;
+        const subject = { id: random.pick(PEOPLE) };
+        const contextOf = (held: readonly Grant[]) =>
+          createSystem({
+            permissions: [here.docs],
+            providers: [() => held],
+            storage: mongo(),
+          }).context({ subject });
+        const ctx = contextOf(grants);
+        const alone = grants.map((grant) => contextOf([grant]));
+        const spaceId = random.pick(SPACES);
+        const rows = here.documents.filter((row) => row.spaceId === spaceId);
+        const story = () =>
+          `QP_SEED=${SEED} round ${round}: ${subject.id} ${spaceId} ${JSON.stringify(grants)}`;
 
-        const inMemory = memory().compile(scope.plan);
-        const kept: string[] = [];
-        for (const row of rows) {
-          const joined = new Map<string, readonly unknown[]>();
-          for (const relation of here.doc.relations.values()) {
-            joined.set(relation.id, await relation.source.load(row, spaceId));
+        for (const key of ["docs.list", "docs.remove"] as const) {
+          const checked: string[] = [];
+          for (const row of rows) {
+            const answer = await ctx.check(key, spaceId, row._id);
+            if (answer.ok) checked.push(row._id);
           }
-          if (inMemory(row, (relation) => joined.get(relation.id) ?? [])) {
-            kept.push(row._id);
-          }
-        }
-        assertEquals(
-          kept.sort(),
-          checked,
-          `${key}: the memory list and the check, ${story()}`,
-        );
+          checked.sort();
+          shown += checked.length;
 
-        if (key !== "docs.list") continue;
-        for (const row of rows) {
-          const projected = await scope.project(row);
+          const scope = await ctx.scope(key, spaceId);
+          const listed = scope.ok
+            ? await db
+                .collection<Row>("documents")
+                .aggregate<Row>([
+                  { $match: { spaceId } },
+                  ...(scope.query.stages ?? [{ $match: scope.query.filter }]),
+                ])
+                .toArray()
+            : [];
           assertEquals(
-            projected !== null,
-            checked.includes(row._id),
-            `the projection and the check, ${story()}`,
+            listed.map((row) => row._id).sort(),
+            checked,
+            `${key}: the MongoDB list and the check, ${story()}`,
           );
-          if (projected === null) continue;
-          const allowed = new Set<string>();
-          for (const single of alone) {
-            const own = await single.check("docs.read", spaceId, row._id);
-            if (own.ok) for (const path of leaves(own.doc)) allowed.add(path);
+          if (!scope.ok) continue;
+
+          const inMemory = memory().compile(scope.plan);
+          const kept: string[] = [];
+          for (const row of rows) {
+            const joined = new Map<string, readonly unknown[]>();
+            for (const relation of here.doc.relations.values()) {
+              joined.set(relation.id, await relation.source.load(row, spaceId));
+            }
+            if (inMemory(row, (relation) => joined.get(relation.id) ?? [])) {
+              kept.push(row._id);
+            }
           }
           assertEquals(
-            leaves(projected).filter(holdsAValue(row)).sort(),
-            [...allowed].filter(holdsAValue(row)).sort(),
-            `the fields of ${row._id}, ${story()}`,
+            kept.sort(),
+            checked,
+            `${key}: the memory list and the check, ${story()}`,
           );
+
+          if (key !== "docs.list") continue;
+          for (const row of rows) {
+            const projected = await scope.project(row);
+            assertEquals(
+              projected !== null,
+              checked.includes(row._id),
+              `the projection and the check, ${story()}`,
+            );
+            if (projected === null) continue;
+            const allowed = new Set<string>();
+            for (const single of alone) {
+              const own = await single.check("docs.read", spaceId, row._id);
+              if (own.ok) for (const path of leaves(own.doc)) allowed.add(path);
+            }
+            assertEquals(
+              leaves(projected).filter(holdsAValue(row)).sort(),
+              [...allowed].filter(holdsAValue(row)).sort(),
+              `the fields of ${row._id}, ${story()}`,
+            );
+          }
         }
       }
+      assert(shown > 0, "the grants never showed a document");
+    } finally {
+      await db.dropDatabase();
+      await client.close();
     }
-    assert(shown > 0, "the grants never showed a document");
-  } finally {
-    await db.dropDatabase();
-    await client.close();
-  }
-});
+  },
+);
 
 const MALFORMED: readonly Condition[] = [
   { kind: { $in: "x" } },
@@ -431,134 +436,146 @@ const MALFORMED: readonly Condition[] = [
   { $or: [{ kind: 1 }, { $nor: [{ kind: { $in: "x" } }] }] },
 ];
 
-test("a malformed stored condition costs its own grant, not the list", async () => {
-  const client = new MongoClient(MONGO_URL);
-  await client.connect();
-  const db = client.db(`qp_malformed_${process.pid}`);
-  try {
-    await db.dropDatabase();
-    const ids = ["doc:a", "doc:b"];
-    await db.collection<Row>("docs").insertMany(ids.map((_id) => ({ _id })));
-    const doc = entity("doc", { load: (id) => ({ _id: id }) });
-    const docs = permissions(doc, "docs", { read: action() });
-    for (const [index, where] of MALFORMED.entries()) {
-      const label = `case ${index}`;
-      const rejected: (string | undefined)[] = [];
-      const ctx = createSystem({
-        permissions: [docs],
-        providers: [
-          () => [
-            { id: "odd", key: "docs.read", on: ["doc:*"], where },
-            docs.grant("read", { id: "good", on: "doc:b" }),
+test(
+  "a malformed stored condition costs its own grant, not the list",
+  LIMIT,
+  async () => {
+    const client = new MongoClient(MONGO_URL);
+    await client.connect();
+    const db = client.db(`qp_malformed_${process.pid}`);
+    try {
+      await db.dropDatabase();
+      const ids = ["doc:a", "doc:b"];
+      await db.collection<Row>("docs").insertMany(ids.map((_id) => ({ _id })));
+      const doc = entity("doc", { load: (id) => ({ _id: id }) });
+      const docs = permissions(doc, "docs", { read: action() });
+      for (const [index, where] of MALFORMED.entries()) {
+        const label = `case ${index}`;
+        const rejected: (string | undefined)[] = [];
+        const ctx = createSystem({
+          permissions: [docs],
+          providers: [
+            () => [
+              { id: "odd", key: "docs.read", on: ["doc:*"], where },
+              docs.grant("read", { id: "good", on: "doc:b" }),
+            ],
           ],
-        ],
-        hooks: { onGrantRejected: ({ grant }) => rejected.push(grant.id) },
-      }).context({ subject: { id: "user:1" } });
-      const scope = await ctx.scope("docs.read");
-      assert(scope.ok, label);
-      const rows = await db
-        .collection<Row>("docs")
-        .find(scope.query.filter)
-        .toArray();
-      assertEquals(
-        rows.map((row) => row._id),
-        ["doc:b"],
-        label,
-      );
-      assertEquals((await ctx.check("docs.read", "doc:a")).ok, false, label);
-      assertEquals(rejected, ["odd"], label);
-    }
-  } finally {
-    await db.dropDatabase();
-    await client.close();
-  }
-});
-
-test("a prefix MongoDB cannot take as a pattern never breaks the list", async () => {
-  const client = new MongoClient(MONGO_URL);
-  await client.connect();
-  const db = client.db(`qp_prefix_${process.pid}`);
-  try {
-    await db.dropDatabase();
-    const ids = ["doc:a.c$-1", "doc:abc$-1", "doc:b", "doc:n\0-1", "doc:n-1"];
-    await db.collection<Row>("docs").insertMany(ids.map((_id) => ({ _id })));
-    const doc = entity("doc", { load: (id) => ({ _id: id }) });
-    const docs = permissions(doc, "docs", { read: action() });
-    const listed = async (...targets: string[]) => {
-      const ctx = createSystem({
-        permissions: [docs],
-        providers: [() => targets.map((on) => docs.grant("read", { on }))],
-      }).context({ subject: { id: "user:1" } });
-      const scope = await ctx.scope("docs.read");
-      if (!scope.ok) return null;
-      const rows = await db
-        .collection<Row>("docs")
-        .find(scope.query.filter)
-        .toArray();
-      return rows.map((row) => row._id);
-    };
-    const endless = `doc:${"a".repeat(40_000)}*`;
-    assertEquals(await listed("doc:a.c$-*"), ["doc:a.c$-1"]);
-    assertEquals(await listed("doc:n\0*"), ["doc:n\0-1"]);
-    assertEquals(await listed(endless, "doc:b"), ["doc:b"]);
-    assertEquals(await listed(endless), null);
-  } finally {
-    await db.dropDatabase();
-    await client.close();
-  }
-});
-
-test("a condition on the owner or the members lists only what a check accepts", async () => {
-  const client = new MongoClient(MONGO_URL);
-  await client.connect();
-  const db = client.db(`qp_people_${process.pid}`);
-  try {
-    await db.dropDatabase();
-    const people: Row[] = [
-      { _id: "doc:one", person: "user:1" },
-      { _id: "doc:list", person: ["user:2", "user:1"] },
-      { _id: "doc:other", person: ["user:2"] },
-      { _id: "doc:none" },
-    ];
-    await db.collection<Row>("people").insertMany(people);
-    const doc = entity("doc", {
-      load: (id): Row & { person?: unknown } =>
-        people.find((row) => row._id === id) ?? { _id: id },
-      conditions: {
-        owned: { owner: "person" },
-        shared: { member: "person" },
-      },
-    });
-    const docs = permissions(doc, "docs", { read: action() });
-    const expected = { owned: ["doc:one"], shared: ["doc:list"] } as const;
-    for (const name of ["owned", "shared"] as const) {
-      const ctx = createSystem({
-        permissions: [docs],
-        providers: [() => [docs.grant("read", { on: ALL, when: [name] })]],
-      }).context({ subject: { id: "user:1" } });
-      const checked: string[] = [];
-      for (const row of people) {
-        if ((await ctx.check("docs.read", row._id)).ok) checked.push(row._id);
+          hooks: { onGrantRejected: ({ grant }) => rejected.push(grant.id) },
+        }).context({ subject: { id: "user:1" } });
+        const scope = await ctx.scope("docs.read");
+        assert(scope.ok, label);
+        const rows = await db
+          .collection<Row>("docs")
+          .find(scope.query.filter)
+          .toArray();
+        assertEquals(
+          rows.map((row) => row._id),
+          ["doc:b"],
+          label,
+        );
+        assertEquals((await ctx.check("docs.read", "doc:a")).ok, false, label);
+        assertEquals(rejected, ["odd"], label);
       }
-      const scope = await ctx.scope("docs.read");
-      assert(scope.ok);
-      const listed = await db
-        .collection<Row>("people")
-        .find(scope.query.filter)
-        .toArray();
-      const inMemory = memory().compile(scope.plan);
-      assertEquals(checked, [...expected[name]]);
-      assertEquals(
-        listed.map((row) => row._id),
-        checked,
-      );
-      assertEquals(
-        people.filter((row) => inMemory(row)).map((row) => row._id),
-        checked,
-      );
+    } finally {
+      await db.dropDatabase();
+      await client.close();
     }
-  } finally {
-    await db.dropDatabase();
-    await client.close();
-  }
-});
+  },
+);
+
+test(
+  "a prefix MongoDB cannot take as a pattern never breaks the list",
+  LIMIT,
+  async () => {
+    const client = new MongoClient(MONGO_URL);
+    await client.connect();
+    const db = client.db(`qp_prefix_${process.pid}`);
+    try {
+      await db.dropDatabase();
+      const ids = ["doc:a.c$-1", "doc:abc$-1", "doc:b", "doc:n\0-1", "doc:n-1"];
+      await db.collection<Row>("docs").insertMany(ids.map((_id) => ({ _id })));
+      const doc = entity("doc", { load: (id) => ({ _id: id }) });
+      const docs = permissions(doc, "docs", { read: action() });
+      const listed = async (...targets: string[]) => {
+        const ctx = createSystem({
+          permissions: [docs],
+          providers: [() => targets.map((on) => docs.grant("read", { on }))],
+        }).context({ subject: { id: "user:1" } });
+        const scope = await ctx.scope("docs.read");
+        if (!scope.ok) return null;
+        const rows = await db
+          .collection<Row>("docs")
+          .find(scope.query.filter)
+          .toArray();
+        return rows.map((row) => row._id);
+      };
+      const endless = `doc:${"a".repeat(40_000)}*`;
+      assertEquals(await listed("doc:a.c$-*"), ["doc:a.c$-1"]);
+      assertEquals(await listed("doc:n\0*"), ["doc:n\0-1"]);
+      assertEquals(await listed(endless, "doc:b"), ["doc:b"]);
+      assertEquals(await listed(endless), null);
+    } finally {
+      await db.dropDatabase();
+      await client.close();
+    }
+  },
+);
+
+test(
+  "a condition on the owner or the members lists only what a check accepts",
+  LIMIT,
+  async () => {
+    const client = new MongoClient(MONGO_URL);
+    await client.connect();
+    const db = client.db(`qp_people_${process.pid}`);
+    try {
+      await db.dropDatabase();
+      const people: Row[] = [
+        { _id: "doc:one", person: "user:1" },
+        { _id: "doc:list", person: ["user:2", "user:1"] },
+        { _id: "doc:other", person: ["user:2"] },
+        { _id: "doc:none" },
+      ];
+      await db.collection<Row>("people").insertMany(people);
+      const doc = entity("doc", {
+        load: (id): Row & { person?: unknown } =>
+          people.find((row) => row._id === id) ?? { _id: id },
+        conditions: {
+          owned: { owner: "person" },
+          shared: { member: "person" },
+        },
+      });
+      const docs = permissions(doc, "docs", { read: action() });
+      const expected = { owned: ["doc:one"], shared: ["doc:list"] } as const;
+      for (const name of ["owned", "shared"] as const) {
+        const ctx = createSystem({
+          permissions: [docs],
+          providers: [() => [docs.grant("read", { on: ALL, when: [name] })]],
+        }).context({ subject: { id: "user:1" } });
+        const checked: string[] = [];
+        for (const row of people) {
+          if ((await ctx.check("docs.read", row._id)).ok) checked.push(row._id);
+        }
+        const scope = await ctx.scope("docs.read");
+        assert(scope.ok);
+        const listed = await db
+          .collection<Row>("people")
+          .find(scope.query.filter)
+          .toArray();
+        const inMemory = memory().compile(scope.plan);
+        assertEquals(checked, [...expected[name]]);
+        assertEquals(
+          listed.map((row) => row._id),
+          checked,
+        );
+        assertEquals(
+          people.filter((row) => inMemory(row)).map((row) => row._id),
+          checked,
+        );
+      }
+    } finally {
+      await db.dropDatabase();
+      await client.close();
+    }
+  },
+);
