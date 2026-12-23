@@ -162,6 +162,14 @@ function concreteIds(
     : null;
 }
 
+function answered(name: string, answer: unknown): unknown {
+  const isObject = typeof answer === "object" || typeof answer === "function";
+  if (answer === null || !isObject) return answer;
+  if (typeof (answer as { then?: unknown }).then !== "function") return answer;
+  if (answer instanceof Promise) answer.catch(() => undefined);
+  throw new Error(`condition "${name}" must answer without a promise`);
+}
+
 function namedCondition(
   name: string,
   spec: LooseCondition,
@@ -198,7 +206,9 @@ function namedCondition(
       needsDoc: true,
       whenUnknown: "deny",
       holds: (doc, context) =>
-        doc !== null && doc !== undefined && owner(doc) === context.subject.id,
+        doc !== null &&
+        doc !== undefined &&
+        answered(name, owner(doc)) === context.subject.id,
     };
   }
   if ("member" in spec) {
@@ -220,10 +230,14 @@ function namedCondition(
       name,
       needsDoc: true,
       whenUnknown: "deny",
-      holds: (doc, context) =>
-        doc !== null &&
-        doc !== undefined &&
-        member(doc).includes(context.subject.id),
+      holds: (doc, context) => {
+        if (doc === null || doc === undefined) return false;
+        const list = answered(name, member(doc));
+        if (!Array.isArray(list)) {
+          throw new Error(`condition "${name}" must answer a list of ids`);
+        }
+        return list.includes(context.subject.id);
+      },
     };
   }
   return {
@@ -232,12 +246,7 @@ function namedCondition(
     whenUnknown: spec.whenUnknown ?? "deny",
     holds: (doc, context) => {
       if (doc === null || doc === undefined) return false;
-      const verdict: unknown = spec.test(doc, context);
-      if (verdict instanceof Promise) {
-        verdict.catch(() => undefined);
-        throw new Error(`condition "${name}" must answer without a promise`);
-      }
-      return Boolean(verdict);
+      return Boolean(answered(name, spec.test(doc, context)));
     },
   };
 }

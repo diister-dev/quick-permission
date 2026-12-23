@@ -550,6 +550,51 @@ test("an answer given as a promise is refused, never read as a yes", async () =>
   }
 });
 
+test("a condition that answers later is refused, as a when and as a forbid", async () => {
+  const later = (value: unknown) => ({
+    // biome-ignore lint/suspicious/noThenProperty: a query builder is a thenable
+    then: (resolve: (value: unknown) => void) => resolve(value),
+  });
+  const late = {
+    asyncOwner: { owner: async () => "user:1" },
+    asyncMember: { member: async () => ["user:1"] },
+    asyncTest: { test: async () => true },
+    failing: { owner: () => Promise.reject(new Error("closed")) },
+    lazyOwner: { owner: () => later("user:1") },
+    lazyMember: { member: () => later(["user:1"]) },
+    lazyTest: { test: () => later(false) },
+    idAsList: { member: () => "user:12" },
+  };
+  for (const [name, condition] of Object.entries(late)) {
+    const item = entity("item", {
+      load: (id) => ({ _id: id }),
+      conditions: { late: condition as never },
+    });
+    const items = permissions(item, "items", {
+      read: action(),
+      remove: action({ forbid: ["late"] }),
+      wrapped: action({
+        rules: [
+          { name: "wrapped", check: () => ({ ok: later(false) }) as never },
+        ],
+      }),
+    });
+    const ctx = createSystem({
+      permissions: [items],
+      providers: [
+        () => [
+          { key: "items.read", on: ["item:*"], when: ["late"] },
+          { key: "items.remove", on: ["item:*"] },
+          { key: "items.wrapped", on: ["item:*"] },
+        ],
+      ],
+    }).context({ subject: { id: "user:1" } });
+    assertEquals((await ctx.check("items.read", "item:1")).ok, false, name);
+    assertEquals((await ctx.check("items.remove", "item:1")).ok, false, name);
+    assertEquals((await ctx.check("items.wrapped", "item:1")).ok, false, name);
+  }
+});
+
 test("grant: a condition on an undefined value is refused, it would match what has none", async () => {
   const organisationId: string | undefined = undefined;
   const { system, ctx, rejections } = setup(() => [

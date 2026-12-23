@@ -70,7 +70,7 @@ const deny = (reason: string): Verdict => ({ ok: false, reason });
 function refused(verdict: RuleVerdict, name: string): string | null {
   if (verdict === true) return null;
   if (verdict === false) return `${name} denied`;
-  return verdict.ok ? null : verdict.reason;
+  return verdict.ok === true ? null : (verdict.reason ?? `${name} denied`);
 }
 
 function satisfies(doc: unknown, condition: Condition): boolean {
