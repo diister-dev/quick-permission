@@ -322,6 +322,33 @@ test("storage: a relation that leads back to itself is refused", () => {
   );
 });
 
+test("storage: many conditions of one kind are merged without comparing them all", () => {
+  class Id {
+    readonly bytes: Uint8Array;
+    constructor(value: number) {
+      this.bytes = Uint8Array.of(value >> 8, value & 255);
+    }
+    toHexString(): string {
+      return this.bytes.join("-");
+    }
+  }
+  const kinds = {
+    pattern: (value: number) => new RegExp(`^a${value}`),
+    date: (value: number) => new Date(value),
+    bigint: (value: number) => BigInt(value),
+    id: (value: number) => new Id(value),
+  };
+  for (const [kind, make] of Object.entries(kinds)) {
+    const alternatives = Array.from({ length: 6000 }, (_, index) => ({
+      where: { field: make(index % 5000) },
+    }));
+    const started = performance.now();
+    assertEquals(planOf(alternatives).alternatives.length, 5000, kind);
+    const took = performance.now() - started;
+    assertEquals(took < 1000, true, `${kind} took ${took} ms`);
+  }
+});
+
 test("storage: two conditions merge only when they are equal by value", () => {
   const count = (...conditions: Row[]) =>
     planOf(conditions.map((where) => ({ where }))).alternatives.length;

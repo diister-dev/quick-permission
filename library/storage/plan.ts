@@ -54,14 +54,27 @@ function sameAlternative(a: Alternative, b: Alternative): boolean {
   );
 }
 
-function signatureOf(alternative: Alternative): string {
-  return JSON.stringify(
-    [
-      alternative.where ?? null,
-      (alternative.through ?? []).map((step) => [step.relation.id, step.where]),
-    ],
-    (_key, value) => (typeof value === "bigint" ? String(value) : value),
-  );
+function signatureOf(value: unknown): string {
+  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "bigint") return `${value}n`;
+  if (value === null || typeof value !== "object") return String(value);
+  if (Array.isArray(value)) return `[${value.map(signatureOf).join()}]`;
+  if (value instanceof Date) return `date ${value.getTime()}`;
+  if (value instanceof RegExp) return `pattern ${value}`;
+  if ("toHexString" in value && typeof value.toHexString === "function") {
+    return `id ${value.toHexString()}`;
+  }
+  let fields = "";
+  for (const [field, nested] of Object.entries(value)) {
+    fields += `${JSON.stringify(field)}:${signatureOf(nested)},`;
+  }
+  return `{${fields}}`;
+}
+
+function alternativeKey({ where, through }: Alternative): string {
+  if (through === undefined) return signatureOf(where);
+  const steps = through.map((step) => [step.relation.id, step.where]);
+  return signatureOf([where, ...steps]);
 }
 
 export function planOf(alternatives: readonly Alternative[]): Plan {
@@ -69,10 +82,11 @@ export function planOf(alternatives: readonly Alternative[]): Plan {
   const alike = new Map<string, Alternative[]>();
   const distinct: Alternative[] = [];
   for (const alternative of alternatives) {
-    const signature = signatureOf(alternative);
-    const known = alike.get(signature) ?? [];
-    if (known.some((other) => sameAlternative(other, alternative))) continue;
-    alike.set(signature, [...known, alternative]);
+    const signature = alternativeKey(alternative);
+    const known = alike.get(signature);
+    if (known?.some((other) => sameAlternative(other, alternative))) continue;
+    if (known) known.push(alternative);
+    else alike.set(signature, [alternative]);
     distinct.push(alternative);
   }
   return { alternatives: distinct };
