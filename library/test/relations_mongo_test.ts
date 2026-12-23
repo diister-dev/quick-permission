@@ -453,8 +453,12 @@ test("e2e case B: chain participant -> user -> entreprise_member", async () => {
             pipeline: [
               {
                 $match: {
-                  $expr: { $eq: ["$userId", "$$src"] },
-                  userId: { $ne: null },
+                  $expr: {
+                    $and: [
+                      { $eq: ["$userId", "$$src"] },
+                      { $gt: ["$$src", null] },
+                    ],
+                  },
                 },
               },
             ],
@@ -624,6 +628,73 @@ test("e2e security: a grant that pushes $where into a relation condition is reje
     rejections.every((rejection) => rejection.reason.includes("$where")),
     rejections.map((rejection) => rejection.reason).join("\n"),
   );
+});
+
+test("e2e: a joined list that holds a null still joins on its values", async () => {
+  await withMongo(async ({ client, collName }) => {
+    const groupsColl = `${collName}_groups`;
+    try {
+      const coll = collectionOf(client, collName);
+      const row = (name: string, fields: object) => ({
+        _id: `participant:${name}`,
+        _type: "participant",
+        ...fields,
+      });
+      await coll.insertMany([
+        row("ada", { userId: "user:ada" }),
+        row("two", { userId: ["user:eve", null] }),
+        row("none", {}),
+        row("empty", { userId: [] }),
+      ]);
+      await collectionOf(client, groupsColl).insertMany([
+        { _id: "g:list", team: "list", userIds: ["user:ada", null] },
+        { _id: "g:eve", team: "list", userIds: ["user:eve"] },
+        {
+          _id: "g:members",
+          team: "members",
+          members: [{ userId: "user:ada" }, { email: "x" }],
+        },
+      ]);
+      const joined = (foreignField: string) => ({
+        localField: "userId",
+        foreignField,
+        foreignCollection: groupsColl,
+        load: () => [],
+      });
+      const participant = entity("exposition", {}).child("participant", {
+        load: (_exposition, id) => coll.findOne({ _id: id }),
+        relations: {
+          list: joined("userIds"),
+          members: joined("members.userId"),
+        },
+      });
+      const set = permissions(participant, "participants", { list: action() });
+      const expected = {
+        list: ["participant:ada", "participant:two"],
+        members: ["participant:ada"],
+      };
+      for (const relation of ["list", "members"] as const) {
+        const grant = set.grant("list", {
+          on: ["exposition:X", ALL],
+          related: { [relation]: { team: relation } },
+        });
+        const scope = await createSystem({
+          permissions: [set],
+          providers: [() => [grant]],
+        })
+          .context({ subject: { id: "user:lucas" } })
+          .scope("participants.list", "exposition:X");
+        assert(scope.ok);
+        assert(scope.query.stages, "expected stages");
+        assertEquals(
+          await runPipeline(client, collName, scope.query.stages),
+          expected[relation],
+        );
+      }
+    } finally {
+      await dropQuietly(client, groupsColl);
+    }
+  });
 });
 
 test("e2e: a document without the joined field is not joined to rows without it", async () => {

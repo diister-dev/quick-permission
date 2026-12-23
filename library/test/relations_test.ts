@@ -335,8 +335,9 @@ test("relation: case B, two-level chain joins the intermediate relation first", 
         pipeline: [
           {
             $match: {
-              $expr: { $eq: ["$userId", "$$src"] },
-              userId: { $ne: null },
+              $expr: {
+                $and: [{ $eq: ["$userId", "$$src"] }, { $gt: ["$$src", null] }],
+              },
             },
           },
         ],

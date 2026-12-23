@@ -129,11 +129,12 @@ function runStage(rows: readonly Row[], stage: MongoStage): readonly Row[] {
     const [path] = lookup.let?.src.$arrayElemAt ?? [""];
     const [alias, field] = path.slice(1).split(".");
     const src = (row[alias] as readonly Row[] | undefined)?.[0]?.[field];
-    const foreign = String(($expr as { $eq: [string, string] }).$eq[0]).slice(
-      1,
-    );
+    const [same] = ($expr as { $and: [{ $eq: [string, string] }, unknown] })
+      .$and;
+    const foreign = same.$eq[0].slice(1);
     const joined = from.filter(
-      (candidate) => candidate[foreign] === src && keeps(candidate),
+      (candidate) =>
+        src !== undefined && candidate[foreign] === src && keeps(candidate),
     );
     return { ...row, [lookup.as]: joined };
   });

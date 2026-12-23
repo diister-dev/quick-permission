@@ -320,8 +320,9 @@ test("edge: chained relation, the intermediate lookup is emitted even beside a r
         pipeline: [
           {
             $match: {
-              $expr: { $eq: ["$userId", "$$src"] },
-              userId: { $ne: null },
+              $expr: {
+                $and: [{ $eq: ["$userId", "$$src"] }, { $gt: ["$$src", null] }],
+              },
             },
           },
         ],

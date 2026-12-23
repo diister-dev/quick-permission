@@ -41,6 +41,18 @@ function checked(condition: Condition): Condition {
   return condition;
 }
 
+// $lookup joins a missing or null field to the rows that miss it too. A row was
+// joined on a value when it holds no null itself, or when the document has none.
+function joinedOnValue(foreignField: string): Condition {
+  const complete = [
+    { $ne: ["$$src", []] },
+    { $not: [{ $in: [null, "$$src"] }] },
+  ];
+  return {
+    $or: [{ [foreignField]: { $ne: null } }, { $expr: { $and: complete } }],
+  };
+}
+
 export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
   const sameCollection = options.sameCollection ?? SAME_COLLECTION;
   const alias =
@@ -49,39 +61,35 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
   const lookup = (relation: RelationInfo): MongoStage => {
     const from = relation.collection ?? sameCollection;
     const only = present(relation.only) ? checked(relation.only) : undefined;
-    const alwaysSet =
-      relation.foreignField === "_id" ||
-      (!relation.via && relation.localField === "_id");
-    const joined = alwaysSet
-      ? only
-      : together(only, { [relation.foreignField]: { $ne: null } });
-    if (!relation.via) {
+    if (relation.via) {
+      const src = `$${alias(relation.via)}.${relation.localField}`;
+      const same = { $eq: [`$${relation.foreignField}`, "$$src"] };
+      const known = { $gt: ["$$src", null] };
       return {
         $lookup: {
           from,
-          localField: relation.localField,
-          foreignField: relation.foreignField,
-          ...(joined && { pipeline: [{ $match: joined }] }),
+          let: { src: { $arrayElemAt: [src, 0] } },
+          pipeline: [{ $match: { $expr: { $and: [same, known] }, ...only } }],
           as: alias(relation),
         },
       };
     }
+    const alwaysSet =
+      relation.foreignField === "_id" || relation.localField === "_id";
+    const local = `$${relation.localField}`;
+    const matched = [
+      ...(alwaysSet ? [] : [joinedOnValue(relation.foreignField)]),
+      ...(only ? [only] : []),
+    ];
     return {
       $lookup: {
         from,
-        let: {
-          src: {
-            $arrayElemAt: [`$${alias(relation.via)}.${relation.localField}`, 0],
-          },
-        },
-        pipeline: [
-          {
-            $match: {
-              $expr: { $eq: [`$${relation.foreignField}`, "$$src"] },
-              ...joined,
-            },
-          },
-        ],
+        localField: relation.localField,
+        foreignField: relation.foreignField,
+        ...(!alwaysSet && {
+          let: { src: { $cond: [{ $isArray: local }, local, [local]] } },
+        }),
+        ...(matched.length > 0 && { pipeline: [{ $match: all(matched) }] }),
         as: alias(relation),
       },
     };
