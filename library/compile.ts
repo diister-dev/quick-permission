@@ -72,6 +72,26 @@ const NO_REPORT = (): void => {};
 const EVERY_KEY = (): boolean => true;
 const NO_GRANTS: readonly Grant[] = [];
 
+export function listOfGrants(value: unknown): readonly Grant[] {
+  if (Array.isArray(value)) return value;
+  if (isRecord(value) && Symbol.iterator in value) {
+    return [...(value as unknown as Iterable<Grant>)];
+  }
+  throw new Error("expected a list of grants");
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function keyOf(grant: unknown): unknown {
+  try {
+    return isRecord(grant) ? grant.key : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function isStringList(value: unknown): value is readonly string[] {
   return (
     Array.isArray(value) && value.every((item) => typeof item === "string")
@@ -399,16 +419,28 @@ export function compile(
   const graph = graphOf(catalogue);
   const admissions = new WeakMap<Grant, Admission>();
 
+  function read(grant: Grant): Admission {
+    try {
+      const { key } = grant;
+      if (typeof key !== "string") {
+        return { ok: false, problem: "a grant needs a string key" };
+      }
+      const model = catalogue.get(key);
+      return model
+        ? admitGrant(model, grant, refs)
+        : { ok: false, problem: `unknown permission key "${key}"` };
+    } catch (error) {
+      return { ok: false, problem: `unreadable grant: ${messageOf(error)}` };
+    }
+  }
+
   function admit(grant: Grant): Admission {
     if (!isRecord(grant)) {
       return { ok: false, problem: "a grant must be an object" };
     }
     const known = admissions.get(grant);
     if (known) return known;
-    const model = catalogue.get(grant.key);
-    const admission: Admission = model
-      ? admitGrant(model, grant, refs)
-      : { ok: false, problem: `unknown permission key "${grant.key}"` };
+    const admission = read(grant);
     admissions.set(grant, admission);
     return admission;
   }
@@ -424,17 +456,13 @@ export function compile(
     const known = customs.get(grant);
     if (known) return known;
     try {
-      const produced = expand(grant.source);
-      if (!Array.isArray(produced)) {
-        throw new Error("expected a list of grants");
-      }
+      const produced = listOfGrants(expand(grant.source));
       customs.set(grant, produced);
       return produced;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
       report({
         grant: grant.source,
-        reason: `expand of "${grant.key.key}" failed: ${message}`,
+        reason: `expand of "${grant.key.key}" failed: ${messageOf(error)}`,
         via: grant.key.key,
         error,
       });
@@ -473,7 +501,8 @@ export function compile(
       else report({ grant: derived.source, reason: problem, via: parent.key });
     }
     for (const custom of customChildren(grant, report)) {
-      if (isRecord(custom) && !wanted(custom.key)) continue;
+      const key = keyOf(custom);
+      if (typeof key === "string" && !wanted(key)) continue;
       const admission = admit(custom);
       if (admission.ok) out.push(admission.grant);
       else {

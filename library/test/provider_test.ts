@@ -328,6 +328,81 @@ test("a provider that returns no list counts as failed, the others are still use
   }
 });
 
+test("a provider may return any iterable of grants", async () => {
+  const grant = posts.grant("read", { on: "post:1" });
+  const failing = function* () {
+    yield grant;
+    throw new Error("cursor closed");
+  };
+  const returned = {
+    set: () => new Set([grant]),
+    generator: function* () {
+      yield grant;
+    },
+    values: () => new Map([["a", grant]]).values(),
+  };
+  for (const [kind, fetch] of Object.entries(returned)) {
+    const sys = systemWith([
+      { cacheKey: () => kind, fetch: fetch as never },
+      { name: "failing", fetch: failing as never },
+    ]);
+    const ctx = sys.context({ subject });
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true, kind);
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true, kind);
+    assertEquals((await ctx.check("posts.read", "post:2")).ok, false, kind);
+  }
+  const alone = systemWith([failing as never]).context({ subject });
+  assertEquals((await alone.check("posts.read", "post:1")).ok, false);
+});
+
+test("a grant that cannot be read is rejected alone, the valid ones are still read", async () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  const base = { key: "posts.read", on: ["post:*"] };
+  const unreadable = {
+    "a key that throws": Object.defineProperty({ ...base }, "key", {
+      enumerable: true,
+      get() {
+        throw new Error("no key");
+      },
+    }),
+    "a condition that throws": {
+      ...base,
+      get where() {
+        throw new Error("no condition");
+      },
+    },
+    "a symbol as key": { ...base, key: Symbol("posts.read") },
+    "a symbol as id": { ...base, id: Symbol("id"), key: "posts.none" },
+    "a symbol in the target": { ...base, on: [Symbol("post:*")] },
+    "cyclic fields": { ...base, fields: cyclic },
+    "a cyclic condition": { ...base, where: cyclic },
+  };
+  const packs = permissions(post, "packs", {
+    pack: bundle([], {
+      expand: () => [...Object.values(unreadable), grant] as never,
+    }),
+  });
+  const grant = posts.grant("read", { on: "post:1" });
+  for (const [kind, odd] of Object.entries(unreadable)) {
+    const rejected: string[] = [];
+    const sys = systemWith([() => [odd as never, grant]], {
+      onGrantRejected: ({ reason }) => rejected.push(reason),
+    });
+    const ctx = sys.context({ subject });
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true, kind);
+    assertEquals((await ctx.check("posts.read", "post:2")).ok, false, kind);
+    assertEquals(rejected.length, 1, kind);
+    assertEquals(typeof sys.explain(odd as never), "string", kind);
+  }
+  const expanded = createSystem({
+    permissions: [posts, packs],
+    providers: [() => [packs.grant("pack", { on: ALL })]],
+  }).context({ subject });
+  assertEquals((await expanded.check("posts.read", "post:1")).ok, true);
+  assertEquals((await expanded.check("posts.read", "post:2")).ok, false);
+});
+
 test("a grant that is not an object is rejected alone, the valid ones are still read", async () => {
   const rejected: string[] = [];
   const sys = systemWith(

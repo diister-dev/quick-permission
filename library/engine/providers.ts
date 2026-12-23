@@ -1,4 +1,10 @@
-import type { Compiled, Expanded, Rejection, ValidGrant } from "../compile.ts";
+import {
+  type Compiled,
+  type Expanded,
+  listOfGrants,
+  type Rejection,
+  type ValidGrant,
+} from "../compile.ts";
 import type {
   Grant,
   GrantProvider,
@@ -75,6 +81,14 @@ export function callHook(invoke: () => void): void {
   }
 }
 
+function labelOf(grant: Grant): string {
+  try {
+    return `${String(grant.key)}|${String(grant.id)}`;
+  } catch {
+    return "unreadable";
+  }
+}
+
 function matchesPattern(key: string, pattern: string): boolean {
   if (pattern === key) return true;
   return pattern.endsWith("*") && key.startsWith(pattern.slice(0, -1));
@@ -109,7 +123,7 @@ export function createProviders(
     try {
       return `${origin}|${JSON.stringify(rejection.grant)}`;
     } catch {
-      return `${origin}|${rejection.grant.key}|${rejection.grant.id ?? ""}`;
+      return `${origin}|${labelOf(rejection.grant)}`;
     }
   }
 
@@ -189,13 +203,11 @@ export function createProviders(
     const started = onFetch ? performance.now() : 0;
     let grants: readonly Grant[];
     try {
-      grants =
+      grants = listOfGrants(
         typeof provider === "function"
           ? await provider(subject, key, ids, access)
-          : await provider.fetch(subject, key, ids, access);
-      if (!Array.isArray(grants)) {
-        throw new Error("expected a list of grants");
-      }
+          : await provider.fetch(subject, key, ids, access),
+      );
     } catch (error) {
       return failed(name, subject, key, ids, error);
     }
