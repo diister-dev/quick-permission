@@ -119,10 +119,11 @@ function targetCovers(
   asked: ValidGrant,
   refs: RefConvention,
 ): boolean {
-  return (
-    held.on.length === asked.on.length &&
-    held.on.every((segment, index) => refs.covers(segment, asked.on[index]))
-  );
+  if (held.on.length !== asked.on.length) return false;
+  for (let index = 0; index < held.on.length; index++) {
+    if (!refs.covers(held.on[index], asked.on[index])) return false;
+  }
+  return true;
 }
 
 function restrictionsCover(held: ValidGrant, asked: ValidGrant): boolean {
@@ -138,14 +139,26 @@ function restrictionsCover(held: ValidGrant, asked: ValidGrant): boolean {
   return asked.fields !== undefined && fieldsWithin(asked.fields, held.fields);
 }
 
+type Held = ReadonlyMap<string, readonly ValidGrant[]>;
+
+function byKey(grants: readonly ValidGrant[]): Held {
+  const held = new Map<string, ValidGrant[]>();
+  for (const grant of grants) {
+    const same = held.get(grant.key.key);
+    if (same) same.push(grant);
+    else held.set(grant.key.key, [grant]);
+  }
+  return held;
+}
+
 function coveredBy(
-  held: readonly ValidGrant[],
+  held: Held,
   asked: ValidGrant,
   refs: RefConvention,
 ): boolean {
-  return held.some(
+  const same = held.get(asked.key.key) ?? [];
+  return same.some(
     (candidate) =>
-      candidate.key.key === asked.key.key &&
       targetCovers(candidate, asked, refs) &&
       restrictionsCover(candidate, asked),
   );
@@ -249,9 +262,11 @@ function anchorsOf(
 export function createDelegation(compiled: Compiled): DelegationEngine {
   const { refs } = compiled;
 
+  // Below a bundle without expand, a key gets the same grant by every path.
   function reachOf(asked: ValidGrant): Reached {
     const grants = [asked];
     const depths = [0];
+    const visited = [new Set<string>()];
     for (let head = 0; head < grants.length; head++) {
       const grant = grants[head];
       if (grant.key.kind === "action") continue;
@@ -260,26 +275,37 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
         return { grants, problem };
       }
       let problem: string | undefined;
-      const children = compiled.children(grant, (rejection) => {
-        if ("error" in rejection) problem = rejection.reason;
-      });
+      const known = visited[head];
+      const custom = grant.key.expand !== undefined;
+      const children = compiled.children(
+        grant,
+        (rejection) => {
+          if ("error" in rejection) problem = rejection.reason;
+        },
+        custom ? undefined : (key) => !known.has(key),
+      );
       if (problem !== undefined) return { grants, problem };
       for (const child of children) {
         grants.push(child);
         depths.push(depths[head] + 1);
+        visited.push(custom ? new Set() : known);
+        if (!custom) known.add(child.key.key);
       }
     }
     return { grants, problem: undefined };
   }
 
   function verdictOf(
-    held: readonly ValidGrant[],
+    held: Held,
     asked: ValidGrant,
     options: DelegationOptions,
   ): Verdict | null {
     const key = asked.key.key;
     const { reserved, within } = options;
-    const { grants, problem } = reachOf(asked);
+    const { grants, problem } =
+      reserved || within || compiled.expandsFreely(key)
+        ? reachOf(asked)
+        : { grants: [asked], problem: undefined };
     const kept = grants.find((grant) => reserved?.(grant.key.key) === true);
     if (kept !== undefined) {
       const reason =
@@ -312,8 +338,8 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
     return null;
   }
 
-  function judgeAgainst(
-    held: readonly ValidGrant[],
+  function judge(
+    held: Held,
     asked: Grant,
     options: DelegationOptions,
   ): DelegationRefusal | null {
@@ -324,6 +350,12 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
     const verdict = verdictOf(held, admission.grant, options);
     return verdict === null ? null : { grant: asked, ...verdict };
   }
+
+  const judgeAgainst: DelegationEngine["judgeAgainst"] = (
+    held,
+    asked,
+    options,
+  ) => judge(byKey(held), asked, options);
 
   function expandedOf(grants: readonly Grant[]): readonly ValidGrant[] {
     const valid: ValidGrant[] = [];
@@ -339,11 +371,11 @@ export function createDelegation(compiled: Compiled): DelegationEngine {
     grants: readonly G[],
     options: DelegationOptions,
   ): Judged<G> {
-    const held = expandedOf(envelope);
+    const held = byKey(expandedOf(envelope));
     const kept: G[] = [];
     const dropped: DelegationRefusal[] = [];
     for (const grant of grants) {
-      const refusal = judgeAgainst(held, grant, options);
+      const refusal = judge(held, grant, options);
       if (refusal === null) kept.push(grant);
       else dropped.push(refusal);
     }

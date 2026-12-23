@@ -13,6 +13,36 @@ import {
 import { assertEquals, assertThrows } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
 
+test("a key reached by many bundles is judged once, and still refused", () => {
+  const thing = entity("thing", { load: (id) => ({ _id: id }) });
+  const levels = Array.from({ length: 9 }, (_, level) => level);
+  const below = (level: number) =>
+    level === 0 ? ["read", "update"] : [`a${level - 1}`, `b${level - 1}`];
+  const things = permissions(thing, "things", {
+    read: action(),
+    update: action(),
+    ...Object.fromEntries(
+      levels.flatMap((level) => [
+        [`a${level}`, bundle(below(level))],
+        [`b${level}`, bundle(below(level))],
+      ]),
+    ),
+  });
+  const { delegation } = compilePermissions([things]);
+  const asked: Grant = { key: "things.a8", on: ["thing:1"] };
+  const held: Grant = { key: "things.a8", on: ["thing:*"] };
+  const judged: string[] = [];
+  const reserved = (key: string) => judged.push(key) < 0;
+  assertEquals(delegation.refusal([held], asked, { reserved }), null);
+  assertEquals(judged.length, new Set(judged).size);
+  assertEquals(
+    delegation.refusal([held], asked, {
+      reserved: (key) => key === "things.update",
+    })?.code,
+    "reserved",
+  );
+});
+
 const EXPO = "exposition:1";
 const OTHER_EXPO = "exposition:2";
 const ORG = "expo_organization:o1";

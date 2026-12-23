@@ -55,18 +55,21 @@ function sameAlternative(a: Alternative, b: Alternative): boolean {
 }
 
 function signatureOf(value: unknown): string {
-  if (typeof value === "string") return JSON.stringify(value);
+  if (typeof value === "string") return `${value.length}"${value}`;
   if (typeof value === "bigint") return `${value}n`;
   if (value === null || typeof value !== "object") return String(value);
-  if (Array.isArray(value)) return `[${value.map(signatureOf).join()}]`;
-  if (value instanceof Date) return `date ${value.getTime()}`;
-  if (value instanceof RegExp) return `pattern ${value}`;
-  if ("toHexString" in value && typeof value.toHexString === "function") {
-    return `id ${value.toHexString()}`;
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
+    if (Array.isArray(value)) return `[${value.map(signatureOf).join()}]`;
+    if (value instanceof Date) return `date ${value.getTime()}`;
+    if (value instanceof RegExp) return `pattern ${value}`;
+    if ("toHexString" in value && typeof value.toHexString === "function") {
+      return `id ${value.toHexString()}`;
+    }
   }
   let fields = "";
-  for (const [field, nested] of Object.entries(value)) {
-    fields += `${JSON.stringify(field)}:${signatureOf(nested)},`;
+  const record = value as Readonly<Record<string, unknown>>;
+  for (const field of Object.keys(record)) {
+    fields += `${field.length}"${field}:${signatureOf(record[field])},`;
   }
   return `{${fields}}`;
 }

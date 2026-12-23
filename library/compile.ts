@@ -54,6 +54,7 @@ export interface Compiled {
     wanted?: (key: string) => boolean,
   ): readonly Expanded[];
   leadsTo(key: string): (candidate: string) => boolean;
+  expandsFreely(key: string): boolean;
   ancestors(key: string): readonly string[];
   reached(key: string): readonly string[];
 }
@@ -551,6 +552,7 @@ export function compile(
     children,
     expand,
     leadsTo,
+    expandsFreely: (key) => graph.dynamic.has(key),
     ancestors: (key) => graph.ancestors.get(key) ?? [],
     reached: (key) => graph.reached.get(key) ?? [],
   };
