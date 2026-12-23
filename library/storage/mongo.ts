@@ -41,6 +41,30 @@ function checked(condition: Condition): Condition {
   return condition;
 }
 
+const listOf = (value: unknown, whenList: unknown) => ({
+  $cond: [{ $isArray: value }, whenList, [value]],
+});
+
+// Every value a path reaches, null for each empty list on the way: one level of
+// lists for the field itself, one more for each subdocument list above it.
+function valuesOf(field: string): MongoFilter {
+  const local = `$${field}`;
+  let values: MongoFilter = listOf(local, local);
+  for (let above = field.split(".").length; above > 1; above--) {
+    const inner = listOf("$$this", {
+      $cond: [{ $eq: ["$$this", []] }, [null], "$$this"],
+    });
+    values = {
+      $reduce: {
+        input: values,
+        initialValue: [],
+        in: { $concatArrays: ["$$value", inner] },
+      },
+    };
+  }
+  return values;
+}
+
 // $lookup joins a missing or null field to the rows that miss it too. A row was
 // joined on a value when it holds no null itself, or when the document has none.
 function joinedOnValue(foreignField: string): Condition {
@@ -76,7 +100,6 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
     }
     const alwaysSet =
       relation.foreignField === "_id" || relation.localField === "_id";
-    const local = `$${relation.localField}`;
     const matched = [
       ...(alwaysSet ? [] : [joinedOnValue(relation.foreignField)]),
       ...(only ? [only] : []),
@@ -86,9 +109,7 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
         from,
         localField: relation.localField,
         foreignField: relation.foreignField,
-        ...(!alwaysSet && {
-          let: { src: { $cond: [{ $isArray: local }, local, [local]] } },
-        }),
+        ...(!alwaysSet && { let: { src: valuesOf(relation.localField) } }),
         ...(matched.length > 0 && { pipeline: [{ $match: all(matched) }] }),
         as: alias(relation),
       },

@@ -630,6 +630,73 @@ test("e2e security: a grant that pushes $where into a relation condition is reje
   );
 });
 
+test("e2e: a path that ends on empty lists joins no row, at any depth", async () => {
+  await withMongo(async ({ client, collName }) => {
+    const membersColl = `${collName}_members`;
+    try {
+      const coll = collectionOf(client, collName);
+      const ada = "user:ada";
+      const authors = {
+        none: [],
+        without: [{}],
+        emptyList: [{ id: [] }],
+        nullList: [{ id: [null] }],
+        two: [{ id: [] }, { id: [ada] }],
+        list: [{ id: [ada] }],
+        value: [{ id: ada }],
+      };
+      await coll.insertMany(
+        Object.entries(authors).map(([name, list]) => ({
+          _id: `participant:${name}`,
+          _type: "participant",
+          authors: list,
+          teams: [{ authors: list }],
+        })),
+      );
+      await collectionOf(client, membersColl).insertMany([
+        { _id: "em:none", status: "active" },
+        { _id: "em:null", userId: null, status: "active" },
+        { _id: "em:ada", userId: ada, status: "active" },
+      ]);
+      const joined = (localField: string) => ({
+        localField,
+        foreignField: "userId",
+        foreignCollection: membersColl,
+        load: () => [],
+      });
+      const participant = entity("exposition", {}).child("participant", {
+        load: (_exposition, id) => coll.findOne({ _id: id }),
+        relations: {
+          near: joined("authors.id"),
+          far: joined("teams.authors.id"),
+        },
+      });
+      const set = permissions(participant, "participants", { list: action() });
+      for (const relation of ["near", "far"] as const) {
+        const grant = set.grant("list", {
+          on: ["exposition:X", ALL],
+          related: { [relation]: { status: "active" } },
+        });
+        const scope = await createSystem({
+          permissions: [set],
+          providers: [() => [grant]],
+        })
+          .context({ subject: { id: "user:lucas" } })
+          .scope("participants.list", "exposition:X");
+        assert(scope.ok);
+        assert(scope.query.stages, "expected stages");
+        assertEquals(
+          await runPipeline(client, collName, scope.query.stages),
+          ["participant:list", "participant:two", "participant:value"],
+          relation,
+        );
+      }
+    } finally {
+      await dropQuietly(client, membersColl);
+    }
+  });
+});
+
 test("e2e: a joined list that holds a null still joins on its values", async () => {
   await withMongo(async ({ client, collName }) => {
     const groupsColl = `${collName}_groups`;
