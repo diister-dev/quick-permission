@@ -248,6 +248,42 @@ test("input: a denied value cannot be sent with its keys the other way round", a
   }
 });
 
+test("input: a large body is listed once, whatever it is compared with", () => {
+  const wide = (count: number, shift = 0): Record<string, unknown> =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [
+        `k${(index * 7919 + shift) % count}`,
+        index,
+      ]),
+    );
+  let listings = 0;
+  const counted = (value: Record<string, unknown>) =>
+    new Proxy(value, {
+      ownKeys(target) {
+        listings++;
+        return Reflect.ownKeys(target);
+      },
+    });
+  const operands = Array.from({ length: 300 }, (_, index) =>
+    index % 2 === 0 ? { k: index } : { ...wide(50, index), k0: "other" },
+  );
+  const rate = counted(wide(50));
+  const conditions: Condition[] = [
+    { rate: { $in: operands } },
+    { rate: { $nin: operands.slice(0, 10) } },
+    { $nor: operands.map((operand) => ({ rate: operand })) },
+    { $or: operands.map((operand) => ({ rate: { $gte: operand } })) },
+    { rates: { $nin: operands } },
+  ];
+  for (const condition of conditions) {
+    const input = { rate, rates: [rate, rate, rate] };
+    holds(condition, input, "ignored");
+    listings = 0;
+    holds(condition, input, "ignored");
+    assert(listings <= 1, `${listings} listings`);
+  }
+});
+
 test("input: what a body may retype, and what stays another value", () => {
   const passes = (denied: unknown, sent: unknown): boolean =>
     holds({ rate: { $ne: denied } }, { rate: sent }, "ignored");

@@ -70,7 +70,7 @@ const SCALARS = [
 ];
 // The driver leaves a list stored under a name of Object.prototype undecoded:
 // those names stand in conditions alone.
-const NAMES = ["a", "b", "c", "a", "b", "c", "0", "1", "length"];
+const NAMES = [..."aabbcc01", "2", "10", "01", "length"];
 const HOSTILE = ["constructor", "__proto__", "toString", "_bsontype"];
 
 const scalar = (): unknown => pick(SCALARS);
@@ -113,6 +113,7 @@ function operators(depth: number): Fields {
     () => ({ [pick(["$eq", "$ne"])]: operand() }),
     () => ({ [pick(["$gt", "$gte", "$lt", "$lte"])]: operand() }),
     () => ({ [pick(["$in", "$nin", "$all"])]: some(3, listed) }),
+    () => ({ [pick(["$in", "$nin"])]: some(60, listed) }),
     () => ({ $size: pick([0, 1, 2]) }),
     () => ({ $exists: chance(0.5) }),
     () => ({

@@ -6,6 +6,15 @@ export const MISSING: unique symbol = Symbol("missing");
 // author chooses the order; a key set to undefined counts as missing there.
 export type KeyOrder = "kept" | "ignored";
 
+type Entries = { readonly list: [string, unknown][]; ready: boolean };
+
+// One evaluation. It lists the keys of an object once, however many values the
+// object is compared with: a client chooses the size of a body.
+export type Reading = {
+  readonly keys: KeyOrder;
+  known?: Map<object, Entries>;
+};
+
 type Read = { readonly kind: string; readonly value: unknown };
 
 // The order MongoDB gives to the kinds of values. The first is also the kind of
@@ -189,31 +198,50 @@ function compareKinds(a: string, b: string): number {
   return KINDS.indexOf(a) - KINDS.indexOf(b) || compareTexts(a, b);
 }
 
+type Comparison = (a: unknown, b: unknown, reading: Reading) => number;
+
 function compareLists(
   a: readonly unknown[],
   b: readonly unknown[],
-  keys: KeyOrder,
+  reading: Reading,
+  inside: Comparison,
 ): number {
   const shared = Math.min(a.length, b.length);
   for (let index = 0; index < shared; index++) {
-    const order = compare(a[index], b[index], keys);
+    const order = inside(a[index], b[index], reading);
     if (order !== 0) return order;
   }
   return a.length - b.length;
 }
 
-function entriesOf(value: object, keys: KeyOrder): [string, unknown][] {
-  const entries = Object.entries(value);
-  return keys === "kept"
-    ? entries
-    : entries
-        .filter(([, inner]) => inner !== undefined)
-        .sort(([a], [b]) => compareTexts(a, b));
+function entriesOf(value: object, reading: Reading): Entries {
+  reading.known ??= new Map();
+  const known = reading.known.get(value);
+  if (known !== undefined) return known;
+  const list = Object.entries(value);
+  const entries =
+    reading.keys === "kept"
+      ? { list, ready: true }
+      : { list: list.filter(([, inner]) => inner !== undefined), ready: false };
+  reading.known.set(value, entries);
+  return entries;
 }
 
-function compareDocuments(a: object, b: object, keys: KeyOrder): number {
-  const left = entriesOf(a, keys);
-  const right = entriesOf(b, keys);
+function inOrder(value: object, reading: Reading): Entries["list"] {
+  const entries = entriesOf(value, reading);
+  if (!entries.ready) entries.list.sort(([a], [b]) => compareTexts(a, b));
+  entries.ready = true;
+  return entries.list;
+}
+
+function compareDocuments(
+  a: object,
+  b: object,
+  reading: Reading,
+  inside: Comparison,
+): number {
+  const left = inOrder(a, reading);
+  const right = inOrder(b, reading);
   const shared = Math.min(left.length, right.length);
   for (let index = 0; index < shared; index++) {
     const [name, value] = left[index];
@@ -221,21 +249,32 @@ function compareDocuments(a: object, b: object, keys: KeyOrder): number {
     const order =
       compareKinds(read(value).kind, read(against).kind) ||
       compareTexts(name, other) ||
-      compare(value, against, keys);
+      inside(value, against, reading);
     if (order !== 0) return order;
   }
   return left.length - right.length;
 }
 
-// Below zero when a comes first in BSON's order, above when b does.
-function compare(a: unknown, b: unknown, keys: KeyOrder): number {
+// Below zero when a comes first in BSON's order, above when b does. `inside`
+// orders what two lists or two objects hold.
+function compare(
+  a: unknown,
+  b: unknown,
+  reading: Reading,
+  inside: Comparison = compare,
+): number {
   const left = read(a);
   const right = read(b);
   if (left.kind !== right.kind) return compareKinds(left.kind, right.kind);
+  if (left.kind === "null") return 0;
   const [x, y] = [left.value, right.value];
   if (left.kind === "number") return compareNumbers(x as Numeric, y as Numeric);
-  if (Array.isArray(x) && Array.isArray(y)) return compareLists(x, y, keys);
-  if (isRecord(x) && isRecord(y)) return compareDocuments(x, y, keys);
+  if (Array.isArray(x) && Array.isArray(y)) {
+    return compareLists(x, y, reading, inside);
+  }
+  if (isRecord(x) && isRecord(y)) {
+    return compareDocuments(x, y, reading, inside);
+  }
   if (typeof x === "string" && typeof y === "string") return compareTexts(x, y);
   return (
     Number((x as number) > (y as number)) -
@@ -243,10 +282,54 @@ function compare(a: unknown, b: unknown, keys: KeyOrder): number {
   );
 }
 
-export function same(a: unknown, b: unknown, keys: KeyOrder): boolean {
+function sizeOf(value: unknown, reading: Reading): number {
+  if (isScalar(value)) return 0;
+  const { kind, value: inner } = read(value);
+  if (kind === "array") return (inner as unknown[]).length;
+  return kind === "object"
+    ? entriesOf(inner as object, reading).list.length
+    : 0;
+}
+
+// An order that finds a value fast: the sizes of two objects come first, at
+// every depth, and their keys are sorted only when they are as many. Zero is
+// equality.
+const compareToFind: Comparison = (a, b, reading) => {
+  const sizes =
+    typeof a === "object" || typeof b === "object"
+      ? sizeOf(a, reading) - sizeOf(b, reading)
+      : 0;
+  return sizes || compare(a, b, reading, compareToFind);
+};
+
+export function same(a: unknown, b: unknown, reading: Reading): boolean {
   if (a === b) return true;
   if (typeof a === "string" && typeof b === "string") return false;
-  return compare(a, b, keys) === 0;
+  return compareToFind(a, b, reading) === 0;
+}
+
+export function sortedToFind(
+  values: readonly unknown[],
+  keys: KeyOrder,
+): readonly unknown[] {
+  const reading: Reading = { keys };
+  return [...values].sort((a, b) => compareToFind(a, b, reading));
+}
+
+export function isAmong(
+  value: unknown,
+  sorted: readonly unknown[],
+  reading: Reading,
+): boolean {
+  let [low, high] = [0, sorted.length];
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    const order = compareToFind(value, sorted[middle], reading);
+    if (order === 0) return true;
+    if (order < 0) high = middle;
+    else low = middle + 1;
+  }
+  return false;
 }
 
 // What $gt and its like compare: two values of one kind. A number that is none
@@ -254,12 +337,12 @@ export function same(a: unknown, b: unknown, keys: KeyOrder): boolean {
 export function orderOf(
   a: unknown,
   b: unknown,
-  keys: KeyOrder,
+  reading: Reading,
 ): number | undefined {
   const left = read(a);
   const right = read(b);
   return left.kind === right.kind &&
     Number.isNaN(left.value) === Number.isNaN(right.value)
-    ? compare(a, b, keys)
+    ? compare(a, b, reading)
     : undefined;
 }

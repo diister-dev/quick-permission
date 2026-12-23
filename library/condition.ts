@@ -1,4 +1,10 @@
-import { bsonType, isRecord, type KeyOrder, same } from "./bson.ts";
+import {
+  bsonType,
+  isRecord,
+  type KeyOrder,
+  type Reading,
+  same,
+} from "./bson.ts";
 import {
   type Condition,
   GROUPS,
@@ -186,8 +192,8 @@ export function holds(
 
 // The fields and the operators of a condition never have an order. The keys of
 // the values it compares with have one, or not, as when the condition is judged.
-function sameCondition(a: unknown, b: unknown, keys: KeyOrder): boolean {
-  if (!isCondition(a) || !isCondition(b)) return same(a, b, keys);
+function sameCondition(a: unknown, b: unknown, reading: Reading): boolean {
+  if (!isCondition(a) || !isCondition(b)) return same(a, b, reading);
   const names = Object.keys(a);
   return (
     names.length === Object.keys(b).length &&
@@ -199,21 +205,21 @@ function sameCondition(a: unknown, b: unknown, keys: KeyOrder): boolean {
         const alike = name === "$all" ? sameOperand : sameCondition;
         return (
           left.length === right.length &&
-          left.every((part, index) => alike(part, right[index], keys))
+          left.every((part, index) => alike(part, right[index], reading))
         );
       }
-      if (name === "$elemMatch") return sameCondition(left, right, keys);
+      if (name === "$elemMatch") return sameCondition(left, right, reading);
       const nests = name === "$not" || !name.startsWith("$");
-      return nests ? sameOperand(left, right, keys) : same(left, right, keys);
+      return (nests ? sameOperand : same)(left, right, reading);
     })
   );
 }
 
-function sameOperand(a: unknown, b: unknown, keys: KeyOrder): boolean {
-  if (holdsOperators(a) || holdsOperators(b)) {
-    return holdsOperators(a) && holdsOperators(b) && sameCondition(a, b, keys);
+function sameOperand(a: unknown, b: unknown, reading: Reading): boolean {
+  if (holdsOperators(a) && holdsOperators(b)) {
+    return sameCondition(a, b, reading);
   }
-  return same(a, b, keys);
+  return !holdsOperators(a) && !holdsOperators(b) && same(a, b, reading);
 }
 
 function clausesOf(condition: Condition): Clause[] {
@@ -250,13 +256,17 @@ function acceptedValues(value: unknown): readonly unknown[] | undefined {
     : undefined;
 }
 
-function valueImplies(narrow: unknown, wide: unknown, keys: KeyOrder): boolean {
-  if (sameOperand(narrow, wide, keys)) return true;
+function valueImplies(
+  narrow: unknown,
+  wide: unknown,
+  reading: Reading,
+): boolean {
+  if (sameOperand(narrow, wide, reading)) return true;
   const allowed = acceptedValues(wide);
   const wanted = acceptedValues(narrow);
   if (allowed === undefined || wanted === undefined) return false;
   return wanted.every((value) =>
-    allowed.some((candidate) => same(candidate, value, keys)),
+    allowed.some((candidate) => same(candidate, value, reading)),
   );
 }
 
@@ -268,14 +278,15 @@ export function implies(
 ): boolean {
   if (wide === undefined) return true;
   if (!isCondition(wide) || !isCondition(narrow)) return false;
+  const reading: Reading = { keys };
   const held = clausesOf(narrow);
   return clausesOf(wide).every(([field, value]) =>
     held.some(
       ([candidate, own]) =>
         candidate === field &&
         (field.startsWith("$")
-          ? sameCondition({ [field]: own }, { [field]: value }, keys)
-          : valueImplies(own, value, keys)),
+          ? sameCondition({ [field]: own }, { [field]: value }, reading)
+          : valueImplies(own, value, reading)),
     ),
   );
 }

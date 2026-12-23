@@ -117,6 +117,27 @@ test("a condition with an unreadable part never holds, however it is nested", ()
   }
 });
 
+test("a long $in finds the values that a short one does", () => {
+  const values: unknown[] = [
+    ...Array.from({ length: 30 }, (_, index) => index - 5),
+    ...["a", "", "\u{1F600}", null, true, false, Number.NaN, /^b/, 3n],
+    ...[new Date(1), new Date(2), Long.fromNumber(40), [], [1], [1, 2]],
+    ...[{}, { x: 1 }, { x: 1, y: 2 }, { y: 2 }, { x: { y: [1] } }],
+  ];
+  const sent: unknown[] = [
+    ...values,
+    ...[-6, 25, 40, 1.5, "b", "bc", "ab", { y: 2, x: 1 }, { x: 2 }, [2, 1]],
+    ...[[[1, 2]], { x: undefined }, new Date(3), [{ x: 1 }], undefined],
+  ];
+  for (const keys of ["kept", "ignored"] as const) {
+    for (const value of sent) {
+      const one = values.some((item) => holds({ v: item }, { v: value }, keys));
+      assertEquals(holds({ v: { $in: values } }, { v: value }, keys), one);
+      assertEquals(holds({ v: { $nin: values } }, { v: value }, keys), !one);
+    }
+  }
+});
+
 test("implies: a shorter list of dates is narrower", () => {
   const [first, second] = [new Date(1), new Date(2)];
   const both = { at: { $in: [first, second] } };
