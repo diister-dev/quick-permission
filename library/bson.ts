@@ -66,10 +66,11 @@ export function isScalar(value: unknown): boolean {
 
 // A field that is not the object's own counts as well, whoever uses the object
 // reads it too. What every object inherits does not, nor does a method.
-export function fieldOf(item: object, name: string): unknown {
+export function fieldOf(item: object, name: string, keys: KeyOrder): unknown {
   const own = Object.hasOwn(item, name);
   if (!own && name in Object.prototype) return MISSING;
   const value = (item as Record<string, unknown>)[name];
+  if (keys === "ignored" && value === undefined) return MISSING;
   return own || (value !== undefined && typeof value !== "function")
     ? value
     : MISSING;

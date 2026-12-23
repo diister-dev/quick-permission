@@ -94,7 +94,7 @@ const enter: Walk = (item, path, at, test, spread, reading) => {
     ? index >= 0 && index < item.length
       ? item[index]
       : MISSING
-    : fieldOf(item as object, name);
+    : fieldOf(item as object, name, reading.keys);
   return reach(child, path, at + 1, test, spread, reading);
 };
 

@@ -284,6 +284,24 @@ test("input: a large body is listed once, whatever it is compared with", () => {
   }
 });
 
+test("input: a key set to undefined is missing for every operator", () => {
+  const conditions: [Condition, boolean][] = [
+    [{ role: { $exists: true } }, false],
+    [{ role: { $exists: false } }, true],
+    [{ role: { $type: "null" } }, false],
+    [{ role: { $eq: null } }, true],
+    [{ "list.role": { $exists: true } }, false],
+    [{ list: { $elemMatch: { role: { $exists: true } } } }, false],
+    [{ list: { $elemMatch: { role: { $not: { $exists: true } } } } }, true],
+  ];
+  const input = { role: undefined, list: [{ role: undefined }] };
+  for (const [condition, expected] of conditions) {
+    const label = JSON.stringify(condition);
+    assertEquals(holds(condition, input, "ignored"), expected, label);
+    assertEquals(holds(condition, { list: [{}] }, "ignored"), expected, label);
+  }
+});
+
 test("input: what a body may retype, and what stays another value", () => {
   const passes = (denied: unknown, sent: unknown): boolean =>
     holds({ rate: { $ne: denied } }, { rate: sent }, "ignored");

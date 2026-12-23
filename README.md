@@ -795,7 +795,8 @@ An object given as a value is compared whole. In `where`, `parents` and
 `related`, the order of its keys counts, as in MongoDB:
 `{ size: { x: 1, y: 2 } }` does not hold on `{ size: { y: 2, x: 1 } }`. In an
 `input` condition it does not count, at any depth, since the author of a request
-chooses it; a key set to `undefined` counts as missing. Lists keep their order
+chooses it. For every operator of an `input` condition, a key set to `undefined`
+counts as missing. Lists keep their order
 in both, and a key more, even `null`, makes another object: `{ $ne: { x: 1 } }`
 holds on `{ x: 1, y: null }`. `implies` takes the comparison as its third
 argument, `"kept"` by default or `"ignored"` for two `input` conditions, and
