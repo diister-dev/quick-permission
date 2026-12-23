@@ -7,6 +7,7 @@ import {
   isEmpty,
   validateCondition,
 } from "../condition.ts";
+import { shapeProblem } from "../condition-shape.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
 import type { Alternative, Through } from "../storage/plan.ts";
@@ -290,6 +291,8 @@ export function createEvaluator(
               );
             }
             validateCondition(rows);
+            const malformed = shapeProblem(rows);
+            if (malformed !== null) throw new Error(malformed);
             parts.push(rows);
           }
           continue;

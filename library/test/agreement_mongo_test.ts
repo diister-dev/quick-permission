@@ -395,6 +395,85 @@ test("a check, a MongoDB list, a memory list and a projection agree", async () =
   }
 });
 
+const MALFORMED: readonly Condition[] = [
+  { kind: { $in: "x" } },
+  { kind: { $nin: null } },
+  { kind: { $in: [{ $gt: 1 }] } },
+  { kind: { $all: [1, { $elemMatch: { $eq: 1 } }] } },
+  { $and: [] },
+  { $or: "x" },
+  { $and: [new Date(0)] },
+  { $and: [1] },
+  { $eq: "x" },
+  { kind: { $or: [{ $eq: 1 }] } },
+  { kind: { $gt: 1, other: 2 } },
+  { kind: { other: 2, $gt: 1 } },
+  { kind: { $not: "x" } },
+  { kind: { $not: {} } },
+  { kind: { $elemMatch: "x" } },
+  { kind: { $size: -1 } },
+  { kind: { $size: "1" } },
+  { kind: { $exists: "" } },
+  { kind: { $type: "text" } },
+  { kind: { $regex: 1 } },
+  { kind: { $regex: "(" } },
+  { kind: { $regex: "[^]" } },
+  { kind: { $regex: "\\u0041" } },
+  { kind: { $regex: "a\0b" } },
+  { kind: { $regex: "a", $options: "g" } },
+  { kind: { $options: "i" } },
+  { kind: { $ne: /a/ } },
+  { kind: { $gt: ["a"] } },
+  { kind: new Date(Number.NaN) },
+  { kind: 1n << 70n },
+  { "ki\0nd": 1 },
+  { kind: (() => true) as unknown },
+  { $or: [{ kind: 1 }, { $nor: [{ kind: { $in: "x" } }] }] },
+];
+
+test("a malformed stored condition costs its own grant, not the list", async () => {
+  const client = new MongoClient(MONGO_URL);
+  await client.connect();
+  const db = client.db(`qp_malformed_${process.pid}`);
+  try {
+    await db.dropDatabase();
+    const ids = ["doc:a", "doc:b"];
+    await db.collection<Row>("docs").insertMany(ids.map((_id) => ({ _id })));
+    const doc = entity("doc", { load: (id) => ({ _id: id }) });
+    const docs = permissions(doc, "docs", { read: action() });
+    for (const [index, where] of MALFORMED.entries()) {
+      const label = `case ${index}`;
+      const rejected: (string | undefined)[] = [];
+      const ctx = createSystem({
+        permissions: [docs],
+        providers: [
+          () => [
+            { id: "odd", key: "docs.read", on: ["doc:*"], where },
+            docs.grant("read", { id: "good", on: "doc:b" }),
+          ],
+        ],
+        hooks: { onGrantRejected: ({ grant }) => rejected.push(grant.id) },
+      }).context({ subject: { id: "user:1" } });
+      const scope = await ctx.scope("docs.read");
+      assert(scope.ok, label);
+      const rows = await db
+        .collection<Row>("docs")
+        .find(scope.query.filter)
+        .toArray();
+      assertEquals(
+        rows.map((row) => row._id),
+        ["doc:b"],
+        label,
+      );
+      assertEquals((await ctx.check("docs.read", "doc:a")).ok, false, label);
+      assertEquals(rejected, ["odd"], label);
+    }
+  } finally {
+    await db.dropDatabase();
+    await client.close();
+  }
+});
+
 test("a prefix MongoDB cannot take as a pattern never breaks the list", async () => {
   const client = new MongoClient(MONGO_URL);
   await client.connect();

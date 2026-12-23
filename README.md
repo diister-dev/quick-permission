@@ -763,7 +763,15 @@ list. The supported operators are `$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`,
 Any other operator is refused, among them the ones able to run code (`$where`,
 `$expr`, `$function`). A grant that holds one is refused when it enters
 (through `onGrantRejected` for a provider), and the storage adapters refuse a
-plan that holds one.
+plan that holds one. A condition the database could not read, or would read
+otherwise than a check, is refused the same way: `{ $in: "x" }`, an empty
+`$and`, an operator beside a plain field, a pattern with `\u` or a lookbehind of
+variable length, an ordering on a list or an object. `$type` takes one of
+`number`, `string`, `bool`, `array`, `null`, `date`, `objectId`, `object`.
+
+Values are compared within one type, as MongoDB does: numbers (`Long` and
+`bigint` included), dates, strings and ids are never equal to one another nor
+ordered together.
 
 `implies(narrow, wide)` tells whether a condition is at least as strict as
 another. It is the test delegation uses. It answers `true` when every clause
