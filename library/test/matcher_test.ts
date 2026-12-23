@@ -114,6 +114,20 @@ test("a condition with an unreadable part never holds, however it is nested", ()
     }
     assertEquals(implies({ role: 1 }, odd), false, `case ${index}`);
     assertEquals(implies({}, odd), false, `case ${index}`);
+    assertEquals(implies(odd, odd, "ignored"), false, `case ${index}`);
+  }
+});
+
+test("implies: a condition a check refuses hands nothing out", () => {
+  const cases = [
+    [{ $regex: "x", $options: "i" }, { $options: "i" }],
+    [{ $regex: "x", $options: "i" }, { $and: [{ $options: "i" }] }],
+    [{ role: { $size: 1 } }, { role: { $size: 1n } }],
+    [{ role: 1, $nor: [{ a: { $size: -1 } }] }, { role: 1 }],
+  ];
+  for (const [narrow, wide] of cases) {
+    assertEquals(implies(narrow, wide, "ignored"), false);
+    assertEquals(implies(narrow, wide), false);
   }
 });
 

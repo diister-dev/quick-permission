@@ -458,7 +458,7 @@ test("implies compares dates and patterns by value", () => {
 test("implies: an empty $and is not implied by an open condition", () => {
   assertEquals(implies({}, { $and: [] }), false);
   assertEquals(implies({ status: "draft" }, { $and: [] }), false);
-  assertEquals(implies({ $and: [] }, { $and: [] }), true);
+  assertEquals(implies({ $and: [] }, { $and: [] }), false);
 });
 
 const SHARES: readonly (readonly [string, unknown])[] = [

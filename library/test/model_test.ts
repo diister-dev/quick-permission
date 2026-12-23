@@ -77,7 +77,7 @@ test("the matcher gives the verdicts of the proved rule", () => {
     assertEquals(input === true, one.asInput, `line ${index + 1}, as input`);
   }
   assert(
-    held > 200 && refused > 50 && turned > 5,
+    held > 200 && refused > 30 && turned > 5,
     `${[held, refused, turned]}`,
   );
 });

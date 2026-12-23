@@ -270,7 +270,17 @@ function valueImplies(
   );
 }
 
-// `keys` is the comparison both conditions are judged with.
+function isWellFormed(condition: unknown, keys: KeyOrder): boolean {
+  try {
+    compileCondition(condition, keys);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// `keys` is the comparison both conditions are judged with. A condition that a
+// check refuses implies nothing, and nothing implies it.
 export function implies(
   narrow: unknown,
   wide: unknown,
@@ -278,6 +288,7 @@ export function implies(
 ): boolean {
   if (wide === undefined) return true;
   if (!isCondition(wide) || !isCondition(narrow)) return false;
+  if (!isWellFormed(wide, keys) || !isWellFormed(narrow, keys)) return false;
   const reading: Reading = { keys };
   const held = clausesOf(narrow);
   return clausesOf(wide).every(([field, value]) =>
