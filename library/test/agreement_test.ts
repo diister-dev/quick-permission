@@ -115,6 +115,35 @@ test("scope: a partial target the convention cannot express is refused", async (
   assertEquals((await ctx.check("notes.list", "note:a1")).ok, true);
 });
 
+test("scope: a grant no list can filter is dropped and reported, the others stay", async () => {
+  const { prefixOf: _prefixOf, ...withoutPrefix } = typedRefs;
+  const refs: RefConvention = withoutPrefix;
+  const note = entity("note", { refs, load: (id) => ({ _id: id }) });
+  const notes = permissions(note, "notes", { list: action() });
+  const partial = notes.grant("list", { id: "partial", on: "note:a*" });
+  const rejected: (string | undefined)[] = [];
+  const contextOf = (...others: Grant[]) =>
+    createSystem({
+      permissions: [notes],
+      providers: [() => [partial, ...others]],
+      hooks: { onGrantRejected: ({ grant }) => rejected.push(grant.id) },
+    }).context({ subject: { id: "account:ada" } });
+
+  const all = contextOf(notes.grant("list", { id: "all", on: ALL }));
+  const every = await all.scope("notes.list");
+  assert(every.ok);
+  assertEquals(every.query, { filter: {}, stages: null });
+  assertEquals(every.grants, ["all"]);
+  assertEquals(await all.reach("notes.list"), "all");
+  assertEquals(rejected, ["partial"]);
+
+  const pinned = contextOf(notes.grant("list", { id: "one", on: "note:b" }));
+  const one = await pinned.scope("notes.list");
+  assert(one.ok);
+  assertEquals(one.query.filter, { _id: "note:b" });
+  assertEquals(await pinned.reach("notes.list"), "some");
+});
+
 test("reach: a grant on one parent does not reach every parent", async () => {
   const pinned = [
     pages.grant("read", { on: [W1, ALL] }),

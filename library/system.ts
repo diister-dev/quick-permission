@@ -450,6 +450,12 @@ export function createSystem<
               ],
             };
           }
+          if (decision.alternatives.length === 0) {
+            return {
+              ok: false,
+              reasons: [`no grant of "${key}" can filter the rows of a list`],
+            };
+          }
           const plan = planOf(decision.alternatives);
           const read =
             model.read === undefined ? undefined : modelOf(model.read);

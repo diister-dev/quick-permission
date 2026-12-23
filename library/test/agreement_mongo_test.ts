@@ -342,6 +342,40 @@ test("a check, a MongoDB list, a memory list and a projection agree", async () =
   }
 });
 
+test("a prefix MongoDB cannot take as a pattern never breaks the list", async () => {
+  const client = new MongoClient(MONGO_URL);
+  await client.connect();
+  const db = client.db(`qp_prefix_${process.pid}`);
+  try {
+    await db.dropDatabase();
+    const ids = ["doc:a.c$-1", "doc:abc$-1", "doc:b", "doc:n\0-1", "doc:n-1"];
+    await db.collection<Row>("docs").insertMany(ids.map((_id) => ({ _id })));
+    const doc = entity("doc", { load: (id) => ({ _id: id }) });
+    const docs = permissions(doc, "docs", { read: action() });
+    const listed = async (...targets: string[]) => {
+      const ctx = createSystem({
+        permissions: [docs],
+        providers: [() => targets.map((on) => docs.grant("read", { on }))],
+      }).context({ subject: { id: "user:1" } });
+      const scope = await ctx.scope("docs.read");
+      if (!scope.ok) return null;
+      const rows = await db
+        .collection<Row>("docs")
+        .find(scope.query.filter)
+        .toArray();
+      return rows.map((row) => row._id);
+    };
+    const endless = `doc:${"a".repeat(40_000)}*`;
+    assertEquals(await listed("doc:a.c$-*"), ["doc:a.c$-1"]);
+    assertEquals(await listed("doc:n\0*"), ["doc:n\0-1"]);
+    assertEquals(await listed(endless, "doc:b"), ["doc:b"]);
+    assertEquals(await listed(endless), null);
+  } finally {
+    await db.dropDatabase();
+    await client.close();
+  }
+});
+
 test("a condition on the owner or the members lists only what a check accepts", async () => {
   const client = new MongoClient(MONGO_URL);
   await client.connect();

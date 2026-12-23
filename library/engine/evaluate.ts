@@ -57,6 +57,7 @@ type Granted = {
   readonly undecided: boolean;
   readonly open: boolean;
   readonly unlistable: string | undefined;
+  readonly unfiltered: string | undefined;
   readonly doc?: Shown;
   readonly input?: Shown;
 };
@@ -76,8 +77,13 @@ function satisfies(doc: unknown, condition: Condition): boolean {
   return doc !== null && doc !== undefined && holds(condition, doc);
 }
 
-function startingWith(prefix: string): Condition {
-  return { $regex: `^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}` };
+const LONGEST_PATTERN = 8000;
+
+function startingWith(prefix: string): string | undefined {
+  const literal = prefix
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replaceAll("\0", "\\x00");
+  return literal.length > LONGEST_PATTERN ? undefined : `^${literal}`;
 }
 
 export function createEvaluator(
@@ -119,6 +125,7 @@ export function createEvaluator(
     const through: Through[] = [];
     let undecided = false;
     let unlistable: string | undefined;
+    let unfiltered: string | undefined;
 
     for (const step of model.path) {
       if (step === subject || !step.stored) continue;
@@ -158,8 +165,9 @@ export function createEvaluator(
           parts.push({ [subject.idField]: pinned });
         } else if (!refs.covers(pinned, subject.wildcard)) {
           const prefix = refs.prefixOf?.(pinned);
-          if (prefix === undefined) unlistable = `target ${pinned}`;
-          else parts.push({ [subject.idField]: startingWith(prefix) });
+          const $regex = prefix === undefined ? prefix : startingWith(prefix);
+          if ($regex === undefined) unfiltered = pinned;
+          else parts.push({ [subject.idField]: { $regex } });
         }
       }
 
@@ -297,6 +305,7 @@ export function createEvaluator(
       },
       undecided,
       open:
+        unfiltered === undefined &&
         parts.length === 0 &&
         through.length === 0 &&
         ids.every(
@@ -304,6 +313,7 @@ export function createEvaluator(
             index === subject?.depth || refs.covers(grant.on[index], id),
         ),
       unlistable,
+      unfiltered,
       ...(doc && { doc }),
       ...(input && { input }),
     };
@@ -400,6 +410,13 @@ export function createEvaluator(
         continue;
       }
       granted = true;
+      if (verdict.unfiltered !== undefined) {
+        providers.report({
+          grant: grant.source,
+          reason: `no list can filter the rows of target "${verdict.unfiltered.slice(0, 80)}"`,
+        });
+        continue;
+      }
       if (grant.id !== undefined) grants.push(grant.id);
       alternatives.push(verdict.alternative);
       undecided ||= verdict.undecided;

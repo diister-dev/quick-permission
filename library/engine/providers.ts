@@ -58,6 +58,7 @@ export interface Providers {
   ): Promise<readonly Outcome[]>;
   expansionFor(outcome: Outcome, key: string): readonly Expanded[];
   dump(cache: ProviderCache): Promise<readonly ValidGrant[]>;
+  report(rejection: Rejection): void;
 }
 
 const REPORTED_LIMIT = 2000;
@@ -274,6 +275,8 @@ export function createProviders(
   }
 
   return {
+    report: reject,
+
     consult(cache, subject, key, ids, access) {
       const consulted = providers.filter(
         (provider) =>

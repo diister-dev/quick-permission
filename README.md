@@ -1164,7 +1164,7 @@ implementation of `RefConvention`:
 | `isOfType(ref, type)` | whether a reference, or a wildcard, is of that type |
 | `covers(held, asked)` | whether the held reference includes the asked one |
 | `overlaps(a, b)` | whether two references can name one same document |
-| `prefixOf(wildcard)` | optional: the start shared by every reference a wildcard names. A list uses it to filter the rows of a grant on `"document:acme-*"`; without it, `scope` refuses such a grant |
+| `prefixOf(wildcard)` | optional: the start shared by every reference a wildcard names. A list uses it to filter the rows of a grant on `"document:acme-*"`; without it, or past 8,000 characters, a list leaves that grant out and reports it to `onGrantRejected` |
 
 Another convention is set with `refs` on the root entity. Its children use it
 too, and every entity of a system must use the same one.
