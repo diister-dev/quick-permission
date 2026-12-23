@@ -1,6 +1,11 @@
 // What a path reads where a document holds nothing. No data can hold it.
 export const MISSING: unique symbol = Symbol("missing");
 
+// How two objects are compared. MongoDB tells { x, y } from { y, x }: "kept" is
+// for what a list also asks the server. "ignored" is for a request body, whose
+// author chooses the order; a key set to undefined counts as missing there.
+export type KeyOrder = "kept" | "ignored";
+
 type Read = { readonly kind: string; readonly value: unknown };
 
 // The order MongoDB gives to the kinds of values. The first is also the kind of
@@ -184,18 +189,31 @@ function compareKinds(a: string, b: string): number {
   return KINDS.indexOf(a) - KINDS.indexOf(b) || compareTexts(a, b);
 }
 
-function compareLists(a: readonly unknown[], b: readonly unknown[]): number {
+function compareLists(
+  a: readonly unknown[],
+  b: readonly unknown[],
+  keys: KeyOrder,
+): number {
   const shared = Math.min(a.length, b.length);
   for (let index = 0; index < shared; index++) {
-    const order = compare(a[index], b[index]);
+    const order = compare(a[index], b[index], keys);
     if (order !== 0) return order;
   }
   return a.length - b.length;
 }
 
-function compareDocuments(a: object, b: object): number {
-  const left = Object.entries(a);
-  const right = Object.entries(b);
+function entriesOf(value: object, keys: KeyOrder): [string, unknown][] {
+  const entries = Object.entries(value);
+  return keys === "kept"
+    ? entries
+    : entries
+        .filter(([, inner]) => inner !== undefined)
+        .sort(([a], [b]) => compareTexts(a, b));
+}
+
+function compareDocuments(a: object, b: object, keys: KeyOrder): number {
+  const left = entriesOf(a, keys);
+  const right = entriesOf(b, keys);
   const shared = Math.min(left.length, right.length);
   for (let index = 0; index < shared; index++) {
     const [name, value] = left[index];
@@ -203,21 +221,21 @@ function compareDocuments(a: object, b: object): number {
     const order =
       compareKinds(read(value).kind, read(against).kind) ||
       compareTexts(name, other) ||
-      compare(value, against);
+      compare(value, against, keys);
     if (order !== 0) return order;
   }
   return left.length - right.length;
 }
 
 // Below zero when a comes first in BSON's order, above when b does.
-function compare(a: unknown, b: unknown): number {
+function compare(a: unknown, b: unknown, keys: KeyOrder): number {
   const left = read(a);
   const right = read(b);
   if (left.kind !== right.kind) return compareKinds(left.kind, right.kind);
   const [x, y] = [left.value, right.value];
   if (left.kind === "number") return compareNumbers(x as Numeric, y as Numeric);
-  if (Array.isArray(x) && Array.isArray(y)) return compareLists(x, y);
-  if (isRecord(x) && isRecord(y)) return compareDocuments(x, y);
+  if (Array.isArray(x) && Array.isArray(y)) return compareLists(x, y, keys);
+  if (isRecord(x) && isRecord(y)) return compareDocuments(x, y, keys);
   if (typeof x === "string" && typeof y === "string") return compareTexts(x, y);
   return (
     Number((x as number) > (y as number)) -
@@ -225,19 +243,23 @@ function compare(a: unknown, b: unknown): number {
   );
 }
 
-export function same(a: unknown, b: unknown): boolean {
+export function same(a: unknown, b: unknown, keys: KeyOrder): boolean {
   if (a === b) return true;
   if (typeof a === "string" && typeof b === "string") return false;
-  return compare(a, b) === 0;
+  return compare(a, b, keys) === 0;
 }
 
 // What $gt and its like compare: two values of one kind. A number that is none
 // has no order with the others.
-export function orderOf(a: unknown, b: unknown): number | undefined {
+export function orderOf(
+  a: unknown,
+  b: unknown,
+  keys: KeyOrder,
+): number | undefined {
   const left = read(a);
   const right = read(b);
   return left.kind === right.kind &&
     Number.isNaN(left.value) === Number.isNaN(right.value)
-    ? compare(a, b)
+    ? compare(a, b, keys)
     : undefined;
 }

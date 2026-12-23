@@ -1,4 +1,4 @@
-import { bsonType, isRecord, same } from "./bson.ts";
+import { bsonType, isRecord, type KeyOrder, same } from "./bson.ts";
 import {
   type Condition,
   GROUPS,
@@ -8,7 +8,7 @@ import {
   type Tester,
 } from "./matcher.ts";
 
-export { type Condition, isCondition, isRecord, type Tester };
+export { type Condition, isCondition, isRecord, type KeyOrder, type Tester };
 
 const OPERATORS: ReadonlySet<string> = new Set([
   "$eq",
@@ -141,11 +141,12 @@ export function conditionProblem(condition: unknown): string | null {
 
 const compiled = new Map<string, Tester>();
 
-function buildCached(condition: unknown): Tester {
-  const signature = JSON.stringify(condition);
+function buildCached(condition: unknown, keys: KeyOrder): Tester {
+  const text = JSON.stringify(condition);
+  const signature = `${keys} ${text}`;
   const known = compiled.get(signature);
   if (known) return known;
-  const tester = matcherOf(JSON.parse(signature));
+  const tester = matcherOf(JSON.parse(text), keys);
   if (compiled.size >= COMPILED_LIMIT) {
     const oldest = compiled.keys().next();
     if (!oldest.done) compiled.delete(oldest.value);
@@ -154,53 +155,65 @@ function buildCached(condition: unknown): Tester {
   return tester;
 }
 
-export function prepareCondition(condition: unknown): () => Tester {
+export function prepareCondition(
+  condition: unknown,
+  keys: KeyOrder = "kept",
+): () => Tester {
   const plain = inspect(condition, "$");
   let tester: Tester | undefined;
   return () => {
-    tester ??= plain ? buildCached(condition) : matcherOf(condition);
+    tester ??= plain
+      ? buildCached(condition, keys)
+      : matcherOf(condition, keys);
     return tester;
   };
 }
 
-export function compileCondition(condition: unknown): Tester {
-  return prepareCondition(condition)();
+export function compileCondition(
+  condition: unknown,
+  keys: KeyOrder = "kept",
+): Tester {
+  return prepareCondition(condition, keys)();
 }
 
-export function holds(condition: Condition, doc: unknown): boolean {
-  return compileCondition(condition)(doc);
+export function holds(
+  condition: Condition,
+  doc: unknown,
+  keys: KeyOrder = "kept",
+): boolean {
+  return compileCondition(condition, keys)(doc);
 }
 
-// The fields and the operators of a condition have no order, the values it
-// compares with do: MongoDB tells { x, y } from { y, x }.
-function sameCondition(a: unknown, b: unknown): boolean {
-  if (!isCondition(a) || !isCondition(b)) return same(a, b);
+// The fields and the operators of a condition never have an order. The keys of
+// the values it compares with have one, or not, as when the condition is judged.
+function sameCondition(a: unknown, b: unknown, keys: KeyOrder): boolean {
+  if (!isCondition(a) || !isCondition(b)) return same(a, b, keys);
   const names = Object.keys(a);
   return (
     names.length === Object.keys(b).length &&
     names.every((name) => {
       if (!Object.hasOwn(b, name)) return false;
       const [left, right] = [a[name], b[name]];
-      if (GROUPS.has(name)) {
+      const listed = GROUPS.has(name) || name === "$all";
+      if (listed && Array.isArray(left) && Array.isArray(right)) {
+        const alike = name === "$all" ? sameOperand : sameCondition;
         return (
-          Array.isArray(left) &&
-          Array.isArray(right) &&
           left.length === right.length &&
-          left.every((part, index) => sameCondition(part, right[index]))
+          left.every((part, index) => alike(part, right[index], keys))
         );
       }
-      if (name === "$elemMatch") return sameCondition(left, right);
+      if (name === "$elemMatch") return sameCondition(left, right, keys);
       const nests = name === "$not" || !name.startsWith("$");
-      return nests ? sameOperand(left, right) : same(left, right);
+      return nests ? sameOperand(left, right, keys) : same(left, right, keys);
     })
   );
 }
 
-function sameOperand(a: unknown, b: unknown): boolean {
+function sameOperand(a: unknown, b: unknown, keys: KeyOrder): boolean {
   if (holdsOperators(a) || holdsOperators(b)) {
-    return holdsOperators(a) && holdsOperators(b) && sameCondition(a, b);
+    return holdsOperators(a) && holdsOperators(b) && sameCondition(a, b, keys);
   }
-  return same(a, b);
+  return same(a, b, keys);
 }
 
 function clausesOf(condition: Condition): Clause[] {
@@ -237,17 +250,22 @@ function acceptedValues(value: unknown): readonly unknown[] | undefined {
     : undefined;
 }
 
-function valueImplies(narrow: unknown, wide: unknown): boolean {
-  if (sameOperand(narrow, wide)) return true;
+function valueImplies(narrow: unknown, wide: unknown, keys: KeyOrder): boolean {
+  if (sameOperand(narrow, wide, keys)) return true;
   const allowed = acceptedValues(wide);
   const wanted = acceptedValues(narrow);
   if (allowed === undefined || wanted === undefined) return false;
   return wanted.every((value) =>
-    allowed.some((candidate) => same(candidate, value)),
+    allowed.some((candidate) => same(candidate, value, keys)),
   );
 }
 
-export function implies(narrow: unknown, wide: unknown): boolean {
+// `keys` is the comparison both conditions are judged with.
+export function implies(
+  narrow: unknown,
+  wide: unknown,
+  keys: KeyOrder = "kept",
+): boolean {
   if (wide === undefined) return true;
   if (!isCondition(wide) || !isCondition(narrow)) return false;
   const held = clausesOf(narrow);
@@ -256,8 +274,8 @@ export function implies(narrow: unknown, wide: unknown): boolean {
       ([candidate, own]) =>
         candidate === field &&
         (field.startsWith("$")
-          ? sameCondition({ [field]: own }, { [field]: value })
-          : valueImplies(own, value)),
+          ? sameCondition({ [field]: own }, { [field]: value }, keys)
+          : valueImplies(own, value, keys)),
     ),
   );
 }

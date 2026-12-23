@@ -248,7 +248,7 @@ export function createEvaluator(
         return deny(`input-match: "${read}" reads no input`);
       }
       if (facts.input === undefined) return deny("input-match: input required");
-      if (!holds(grant.input ?? {}, facts.input)) {
+      if (!holds(grant.input ?? {}, facts.input, "ignored")) {
         return deny("input-match: mismatch");
       }
     }

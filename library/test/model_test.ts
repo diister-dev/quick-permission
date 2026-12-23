@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { test } from "node:test";
 import { MongoClient, ObjectId } from "mongodb";
-import { type Condition, holds, implies } from "../condition.ts";
+import { type Condition, holds, implies, type KeyOrder } from "../condition.ts";
 import { shapeProblem } from "../condition-shape.ts";
 import { assert, assertEquals } from "./+assert.ts";
 
@@ -14,8 +14,18 @@ const MONGO_URL =
 const VECTORS =
   process.env.QP_VECTORS ?? new URL("./+vectors.jsonl", import.meta.url);
 
-type Match = { condition: Condition; value: unknown; holds: boolean };
-type Implication = { narrow: Condition; wide: Condition; implies: boolean };
+type Match = {
+  condition: Condition;
+  value: unknown;
+  holds: boolean;
+  asInput: boolean;
+};
+type Implication = {
+  narrow: Condition;
+  wide: Condition;
+  implies: boolean;
+  asInput: boolean;
+};
 
 const PATTERNS = [/a/, /b$/];
 const IDS = ["64b000000000000000000001", "64b000000000000000000002"];
@@ -41,9 +51,13 @@ const cases = readFileSync(VECTORS, "utf8")
 const matches = cases.filter((one) => "value" in one);
 const implications = cases.filter((one) => "narrow" in one);
 
-function answer(condition: Condition, value: unknown): boolean | "refused" {
+function answer(
+  condition: Condition,
+  value: unknown,
+  keys: KeyOrder,
+): boolean | "refused" {
   try {
-    return holds(condition, value);
+    return holds(condition, value, keys);
   } catch {
     return "refused";
   }
@@ -52,23 +66,32 @@ function answer(condition: Condition, value: unknown): boolean | "refused" {
 test("the matcher gives the verdicts of the proved rule", () => {
   let held = 0;
   let refused = 0;
+  let turned = 0;
   for (const [index, one] of matches.entries()) {
-    const given = answer(one.condition, one.value);
+    const given = answer(one.condition, one.value, "kept");
+    const input = answer(one.condition, one.value, "ignored");
     if (given === true) held++;
     if (given === "refused") refused++;
+    if (given !== input) turned++;
     assertEquals(given === true, one.holds, `line ${index + 1}`);
+    assertEquals(input === true, one.asInput, `line ${index + 1}, as input`);
   }
-  assert(held > 200 && refused > 50, `${held} held, ${refused} refused`);
+  assert(
+    held > 200 && refused > 50 && turned > 5,
+    `${[held, refused, turned]}`,
+  );
 });
 
 test("implies gives the verdicts of the proved comparison", () => {
   let implied = 0;
   for (const [index, one] of implications.entries()) {
     if (one.implies) implied++;
+    const line = `line ${matches.length + index + 1}`;
+    assertEquals(implies(one.narrow, one.wide), one.implies, line);
     assertEquals(
-      implies(one.narrow, one.wide),
-      one.implies,
-      `line ${matches.length + index + 1}`,
+      implies(one.narrow, one.wide, "ignored"),
+      one.asInput,
+      `${line}, as input`,
     );
   }
   assert(implied > 100 && implied < implications.length - 100, `${implied}`);

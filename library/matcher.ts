@@ -3,6 +3,7 @@ import {
   fieldOf,
   isRecord,
   isScalar,
+  type KeyOrder,
   MISSING,
   orderOf,
   read,
@@ -146,71 +147,82 @@ function matching(pattern: RegExp): Tester {
       : value instanceof RegExp && String(value) === String(pattern);
 }
 
-function equalTo(operand: unknown): Tester {
+function equalTo(operand: unknown, keys: KeyOrder): Tester {
   return operand instanceof RegExp
     ? matching(operand)
-    : (value) => same(value, operand);
+    : (value) => same(value, operand, keys);
 }
 
 function ordered(
   operand: unknown,
   look: Look,
+  keys: KeyOrder,
   accepts: (order: number) => boolean,
 ): Tester {
   if (operand instanceof RegExp) {
     refuse("a pattern has no order and no opposite, use $not");
   }
   return look((value) => {
-    const order = orderOf(value, operand);
+    const order = orderOf(value, operand, keys);
     return order !== undefined && accepts(order);
   }, true);
 }
 
-function oneOf(name: string, operand: unknown, look: Look): Tester {
+function oneOf(
+  name: string,
+  operand: unknown,
+  look: Look,
+  keys: KeyOrder,
+): Tester {
   const values = Array.isArray(operand) ? operand : [operand];
   if (values.some(holdsOperators)) {
     refuse(`${name} takes values, not operators`);
   }
-  return look(some(values.map(equalTo)), true);
+  return look(some(values.map((value) => equalTo(value, keys))), true);
 }
 
-function elements(operand: unknown): Tester {
+function elements(operand: unknown, keys: KeyOrder): Tester {
   if (!isRecord(operand)) refuse("$elemMatch needs a condition");
   const [first] = Object.keys(operand);
   if (first?.startsWith("$") && !GROUPS.has(first)) {
-    return operatorsTest(operand, onElement);
+    return operatorsTest(operand, onElement, keys);
   }
-  const test = fieldsTest(operand, enter);
+  const test = fieldsTest(operand, enter, keys);
   return (item) => !isScalar(item) && test(item);
 }
 
-function operatorTest(name: string, beside: Condition, look: Look): Tester {
+function operatorTest(
+  name: string,
+  beside: Condition,
+  look: Look,
+  keys: KeyOrder,
+): Tester {
   const operand = beside[name];
   switch (name) {
     case "$eq":
-      return look((value) => same(value, operand), true);
+      return look((value) => same(value, operand, keys), true);
     case "$ne":
       if (operand instanceof RegExp) {
         refuse("a pattern has no order and no opposite, use $not");
       }
-      return opposite(look((value) => same(value, operand), true));
+      return opposite(look((value) => same(value, operand, keys), true));
     case "$gt":
-      return ordered(operand, look, (order) => order > 0);
+      return ordered(operand, look, keys, (order) => order > 0);
     case "$gte":
-      return ordered(operand, look, (order) => order >= 0);
+      return ordered(operand, look, keys, (order) => order >= 0);
     case "$lt":
-      return ordered(operand, look, (order) => order < 0);
+      return ordered(operand, look, keys, (order) => order < 0);
     case "$lte":
-      return ordered(operand, look, (order) => order <= 0);
+      return ordered(operand, look, keys, (order) => order <= 0);
     case "$in":
-      return oneOf(name, operand, look);
+      return oneOf(name, operand, look, keys);
     case "$nin":
-      return opposite(oneOf(name, operand, look));
+      return opposite(oneOf(name, operand, look, keys));
     case "$all":
       if (!Array.isArray(operand)) refuse("$all needs a list");
       return operand.length === 0
         ? () => false
-        : every(operand.map((item) => operandTest(item, look)));
+        : every(operand.map((item) => operandTest(item, look, keys)));
     case "$size":
       if (!Number.isInteger(operand) || Number(operand) < 0) {
         refuse("$size needs a count");
@@ -220,7 +232,7 @@ function operatorTest(name: string, beside: Condition, look: Look): Tester {
         false,
       );
     case "$elemMatch": {
-      const test = elements(operand);
+      const test = elements(operand, keys);
       return look(
         (value) => Array.isArray(value) && value.some((item) => test(item)),
         false,
@@ -242,7 +254,7 @@ function operatorTest(name: string, beside: Condition, look: Look): Tester {
       if (!isScalar(operand) && !holdsOperators(operand)) {
         refuse("$not needs operators or a pattern");
       }
-      return opposite(operandTest(operand, look));
+      return opposite(operandTest(operand, look, keys));
     case "$regex": {
       const { $regex, $options } = beside;
       const pattern = new RegExp(
@@ -261,44 +273,55 @@ function operatorTest(name: string, beside: Condition, look: Look): Tester {
 
 // Each operator reads the path on its own: two of them may be satisfied by two
 // elements of one list.
-function operatorsTest(operators: Condition, look: Look): Tester {
+function operatorsTest(
+  operators: Condition,
+  look: Look,
+  keys: KeyOrder,
+): Tester {
   return every(
-    Object.keys(operators).map((name) => operatorTest(name, operators, look)),
+    Object.keys(operators).map((name) =>
+      operatorTest(name, operators, look, keys),
+    ),
   );
 }
 
-function operandTest(operand: unknown, look: Look): Tester {
+function operandTest(operand: unknown, look: Look, keys: KeyOrder): Tester {
   return holdsOperators(operand)
-    ? operatorsTest(operand, look)
-    : look(equalTo(operand), true);
+    ? operatorsTest(operand, look, keys)
+    : look(equalTo(operand, keys), true);
 }
 
-function groupTest(name: string, parts: unknown, walk: Walk): Tester {
+function groupTest(
+  name: string,
+  parts: unknown,
+  walk: Walk,
+  keys: KeyOrder,
+): Tester {
   if (!Array.isArray(parts) || parts.length === 0) {
     refuse(`${name} needs a list of conditions`);
   }
-  const tests = parts.map((part) => fieldsTest(part, walk));
+  const tests = parts.map((part) => fieldsTest(part, walk, keys));
   if (name === "$and") return every(tests);
   return name === "$or" ? some(tests) : opposite(some(tests));
 }
 
-function fieldsTest(condition: unknown, walk: Walk): Tester {
+function fieldsTest(condition: unknown, walk: Walk, keys: KeyOrder): Tester {
   if (!isCondition(condition) || isScalar(condition)) {
     refuse("a condition is expected here");
   }
   return every(
     Object.entries(condition).map(([name, operand]) => {
-      if (GROUPS.has(name)) return groupTest(name, operand, walk);
+      if (GROUPS.has(name)) return groupTest(name, operand, walk, keys);
       if (!name.startsWith("$")) {
-        return operandTest(operand, along(pathOf(name), walk));
+        return operandTest(operand, along(pathOf(name), walk), keys);
       }
       // The input of a call may be a bare value, which has no field to name.
       if (walk === enter) refuse(`"${name}" needs a field`);
-      return operatorTest(name, condition, along([], walk));
+      return operatorTest(name, condition, along([], walk), keys);
     }),
   );
 }
 
-export function matcherOf(condition: unknown): Tester {
-  return fieldsTest(condition, reach);
+export function matcherOf(condition: unknown, keys: KeyOrder): Tester {
+  return fieldsTest(condition, reach, keys);
 }

@@ -1,5 +1,10 @@
 import { test } from "node:test";
-import { type Condition, holds } from "../condition.ts";
+import {
+  type Condition,
+  conditionProblem,
+  holds,
+  implies,
+} from "../condition.ts";
 import {
   action,
   createSystem,
@@ -7,7 +12,7 @@ import {
   type Grant,
   permissions,
 } from "../mod.ts";
-import { assertEquals } from "./+assert.ts";
+import { assert, assertEquals } from "./+assert.ts";
 
 const exposition = entity("exposition", {});
 const organization = exposition.child("expo_organization", {});
@@ -127,7 +132,7 @@ test("input: a key the condition does not name never changes the answer", () => 
   for (let round = 0; round < 4000; round++) {
     const condition = conditionOf(2);
     const input = bodyOf(2);
-    const before = holds(condition, input);
+    const before = holds(condition, input, "ignored");
     if (!before) refusals++;
     const original = JSON.stringify(input);
     Object.defineProperty(pick(objectsIn(input)), pick(HOSTILE), {
@@ -137,10 +142,140 @@ test("input: a key the condition does not name never changes the answer", () => 
       writable: true,
     });
     const label = `${JSON.stringify(condition)} on ${original}, then ${JSON.stringify(input)}`;
-    assertEquals(holds(condition, input), before, label);
-    assertEquals(holds(condition, Object.assign({}, input)), before, label);
+    for (const body of [input, Object.assign({}, input)]) {
+      assertEquals(holds(condition, body, "ignored"), before, label);
+    }
   }
   assertEquals(refusals > 1000, true);
+});
+
+function shuffled(value: unknown, below: (count: number) => number): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map((item) => shuffled(item, below));
+  const entries = Object.entries(value);
+  for (let index = entries.length - 1; index > 0; index--) {
+    const other = below(index + 1);
+    [entries[index], entries[other]] = [entries[other], entries[index]];
+  }
+  return Object.fromEntries(
+    entries.map(([name, inner]) => [name, shuffled(inner, below)]),
+  );
+}
+
+test("input: the order of the keys never changes the answer", () => {
+  let state = 11;
+  const below = (count: number): number => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return Math.floor((state / 0x80000000) * count);
+  };
+  const pick = <T>(items: readonly T[]): T => items[below(items.length)];
+  const NAMES = ["a", "b", "c", "_bsontype", "__proto__", "constructor", "$eq"];
+  const drawn = (depth: number): unknown => {
+    const kind = depth === 0 ? 0 : below(5);
+    if (kind === 0) return pick(["x", "y", 0, 1, true, null]);
+    if (kind === 1) {
+      return Array.from({ length: below(3) }, () => drawn(depth - 1));
+    }
+    return Object.fromEntries(
+      NAMES.filter(() => below(2) > 0).map((name) => [name, drawn(depth - 1)]),
+    );
+  };
+  const valuesIn = (value: unknown): unknown[] =>
+    value === null || typeof value !== "object"
+      ? [value]
+      : [value, ...Object.values(value).flatMap(valuesIn)];
+  // The operand is a value of the body, its keys in another order.
+  const operatorOf = (body: unknown, depth: number): Condition => {
+    const value = shuffled(pick(valuesIn(body)), below);
+    const inner = () => operatorOf(body, depth - 1);
+    return pick<() => Condition>([
+      () => ({ [pick(["$eq", "$ne"])]: value }),
+      () => ({ [pick(["$gt", "$gte", "$lt", "$lte"])]: value }),
+      () => ({ [pick(["$in", "$nin"])]: [1, value] }),
+      () => (depth > 0 ? { $not: inner() } : { $eq: value }),
+      () => (depth > 0 ? { $elemMatch: inner() } : { $ne: value }),
+      () => ({ $all: [value] }),
+    ])();
+  };
+
+  let [held, refused, reordered] = [0, 0, 0];
+  for (let round = 0; round < 6000; round++) {
+    const body = { a: drawn(3), b: drawn(3), c: drawn(2) };
+    const path = pick(["a", "b", "c", "a.b", "b.a", "a.b.c"]);
+    let condition: Condition = { [path]: operatorOf(body, 2) };
+    if (below(3) === 0) condition = { $nor: [condition, { c: "z" }] };
+    if (conditionProblem(condition) !== null) continue;
+    const answer = (input: unknown): boolean | "refused" => {
+      try {
+        return holds(condition, input, "ignored");
+      } catch {
+        return "refused";
+      }
+    };
+    const before = answer(body);
+    if (before === true) held++;
+    if (before === "refused") refused++;
+    for (let turn = 0; turn < 3; turn++) {
+      const input = shuffled(body, below);
+      if (JSON.stringify(input) !== JSON.stringify(body)) reordered++;
+      const label = `${JSON.stringify(condition)} on ${JSON.stringify(body)}, then ${JSON.stringify(input)}`;
+      assertEquals(answer(input), before, label);
+    }
+  }
+  assert(held > 1000 && refused < 3000 && reordered > 5000);
+});
+
+test("input: a denied value cannot be sent with its keys the other way round", async () => {
+  const both = { a: 1, b: { c: [{ x: 1, y: 2 }], d: null } };
+  const turned = { b: { d: null, c: [{ y: 2, x: 1 }] }, a: 1.0 };
+  const cases = [
+    [{ rate: { $ne: both } }, false],
+    [{ rate: { $nin: [both] } }, false],
+    [{ $nor: [{ rate: both }] }, false],
+    [{ rate: { $not: { $gte: both } } }, false],
+    [{ rate: both }, true],
+  ] as const;
+  for (const [condition, expected] of cases) {
+    const ctx = contextWith([
+      invitations.grant("create", { on: ON, input: condition }),
+    ]);
+    for (const rate of [both, turned, JSON.parse(JSON.stringify(turned))]) {
+      const answer = await ctx.check("invitations.create", ...ON, {
+        input: { rate },
+      });
+      assertEquals(answer.ok, expected, JSON.stringify(condition));
+    }
+  }
+});
+
+test("input: what a body may retype, and what stays another value", () => {
+  const passes = (denied: unknown, sent: unknown): boolean =>
+    holds({ rate: { $ne: denied } }, { rate: sent }, "ignored");
+  for (const text of ["0", "-0", "0.0", "0e5"]) {
+    assertEquals(passes({ a: 0 }, { a: JSON.parse(text) }), false, text);
+  }
+  assertEquals(passes({ a: 1 }, { a: 1, b: undefined }), false);
+  assertEquals(passes({ a: 1 }, { a: 1, b: null }), true);
+  assertEquals(passes({ a: [1, 2] }, { a: [2, 1] }), true);
+  assertEquals(passes({ a: 1 }, { a: "1" }), true);
+});
+
+test("input: a grant is handed on whatever the order of its keys, a where is not", () => {
+  const [one, other] = [{ rate: { x: 1, y: 2 } }, { rate: { y: 2, x: 1 } }];
+  assertEquals(implies(one, other, "ignored"), true);
+  assertEquals(implies(one, other), false);
+  assertEquals(
+    implies({ rate: { $ne: one.rate } }, { rate: { $ne: other.rate } }),
+    false,
+  );
+  const { delegation } = createSystem({ permissions: [invitations] });
+  assertEquals(
+    delegation.covers(
+      invitations.grant("create", { on: ON, input: one }),
+      invitations.grant("create", { on: ON, input: other }),
+    ),
+    true,
+  );
 });
 
 test("input: a condition MongoDB would refuse is read by the check", async () => {
