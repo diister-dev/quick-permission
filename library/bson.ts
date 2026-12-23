@@ -277,10 +277,7 @@ function compare(
     return compareDocuments(x, y, reading, inside);
   }
   if (typeof x === "string" && typeof y === "string") return compareTexts(x, y);
-  return (
-    Number((x as number) > (y as number)) -
-    Number((x as number) < (y as number))
-  );
+  return compareNumbers(x as Numeric, y as Numeric);
 }
 
 function sizeOf(value: unknown, reading: Reading): number {

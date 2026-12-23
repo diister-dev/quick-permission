@@ -131,6 +131,14 @@ test("implies: a condition a check refuses hands nothing out", () => {
   }
 });
 
+test("an invalid date is equal to no other date", () => {
+  const invalid = { at: new Date(Number.NaN) };
+  assertEquals(holds({ at: new Date(1) }, invalid), false);
+  assertEquals(holds({ at: { $in: [new Date(1)] } }, invalid), false);
+  assertEquals(holds({ at: { $ne: new Date(1) } }, invalid), true);
+  assertEquals(holds({ at: { $gte: new Date(1) } }, invalid), false);
+});
+
 test("a long $in finds the values that a short one does", () => {
   const values: unknown[] = [
     ...Array.from({ length: 30 }, (_, index) => index - 5),
