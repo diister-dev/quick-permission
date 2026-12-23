@@ -589,7 +589,9 @@ test("$elemMatch applies $size and $elemMatch to an inner array", () => {
 
 test("values are compared within one type, as MongoDB does", () => {
   class ObjectId {
-    readonly _bsontype = "ObjectId";
+    get _bsontype(): string {
+      return "ObjectId";
+    }
     readonly hex: string;
     constructor(hex: string) {
       this.hex = hex;

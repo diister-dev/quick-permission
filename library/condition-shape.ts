@@ -1,4 +1,5 @@
 import { type Condition, isCondition, isRecord } from "./condition.ts";
+import { bsonType } from "./sift/utils.ts";
 
 const GROUPS: ReadonlySet<string> = new Set(["$and", "$or", "$nor"]);
 const ORDERINGS: ReadonlySet<string> = new Set(["$gt", "$gte", "$lt", "$lte"]);
@@ -36,7 +37,7 @@ function under(place: Place, step: string | number): Place {
 }
 
 function isBson(value: object): boolean {
-  return "_bsontype" in value;
+  return bsonType(value) !== undefined;
 }
 
 function holdsOperators(value: unknown): value is Condition {
@@ -49,6 +50,7 @@ function holdsOperators(value: unknown): value is Condition {
 
 function checkName(name: string, at: Place): void {
   if (name.includes("\0")) fail(at, "a field name holds a null byte");
+  if (name === "_bsontype") fail(at, "the driver keeps this name for itself");
 }
 
 function checkPattern(source: string, flags: string, at: Place): void {

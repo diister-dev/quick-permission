@@ -433,6 +433,10 @@ const MALFORMED: readonly Condition[] = [
   { kind: 1n << 70n },
   { "ki\0nd": 1 },
   { kind: (() => true) as unknown },
+  { _bsontype: "x" },
+  { kind: { _bsontype: "ObjectId" } },
+  { kind: { $ne: { inner: { _bsontype: "x" } } } },
+  { $or: [{ kind: { $in: [{ _bsontype: "Long", low: 1 }] } }] },
   { $or: [{ kind: 1 }, { $nor: [{ kind: { $in: "x" } }] }] },
 ];
 

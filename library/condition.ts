@@ -1,4 +1,5 @@
 import sift from "./sift/index.ts";
+import { bsonType } from "./sift/utils.ts";
 
 export type Condition = Readonly<Record<string, unknown>>;
 
@@ -49,7 +50,7 @@ function isReadable(value: object): boolean {
     value instanceof Date ||
     value instanceof RegExp ||
     ArrayBuffer.isView(value) ||
-    "_bsontype" in value
+    bsonType(value) !== undefined
   );
 }
 

@@ -7,6 +7,7 @@
 // TypeScript there — and the suite runs on Node to cover a second engine.
 
 import {
+  bsonType,
   type Comparator,
   equals,
   isArray,
@@ -108,7 +109,7 @@ export const isScalar = (value: unknown): boolean =>
   value instanceof Date ||
   value instanceof RegExp ||
   ArrayBuffer.isView(value) ||
-  "_bsontype" in value;
+  bsonType(value) !== undefined;
 
 // Walks the values a key path names, as MongoDB does: a path goes through the
 // subdocuments of an array, never through its scalars or its inner arrays, and
