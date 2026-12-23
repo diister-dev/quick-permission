@@ -247,6 +247,15 @@ test("project: a list grant keeps its field list when read projects nothing", as
   assertEquals(await scope.project(pageRows[0]), { title: "Title of page:a1" });
 });
 
+test("an empty reference stands for nothing", async () => {
+  assertEquals(typedRefs.covers("", "page:a1"), false);
+  assertEquals(typedRefs.overlaps(W1, ""), false);
+  assertEquals(typedRefs.overlaps("page:*", ""), false);
+  const ctx = contextWith(pages.grant("list", { on: [W1, ALL] }));
+  assertEquals(await ctx.could("pages.list", ""), false);
+  assertEquals((await ctx.scope("pages.list", "")).ok, false);
+});
+
 test("grant: a wildcard is one star at the end, anything else is refused", async () => {
   for (const segment of ["page:**", "page:a**", "page:*a", "page:a*b", "**"]) {
     const odd: Grant = { key: "pages.list", on: [W1, segment] };

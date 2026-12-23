@@ -12,7 +12,8 @@ const ANY = "*";
 const SEPARATOR = ":";
 
 function heldPrefix(ref: string): string | null {
-  return ref.indexOf(ANY) === ref.length - 1 ? ref.slice(0, -1) : null;
+  const at = ref.indexOf(ANY);
+  return at !== -1 && at === ref.length - 1 ? ref.slice(0, at) : null;
 }
 
 function isWellFormed(ref: string): boolean {
