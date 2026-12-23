@@ -1,4 +1,9 @@
-import { type Condition, conditionProblem, isRecord } from "./condition.ts";
+import {
+  type Condition,
+  conditionProblem,
+  isCondition,
+  isRecord,
+} from "./condition.ts";
 import type { Catalogue, EntityModel, KeyModel } from "./engine/model.ts";
 import { type FieldSelection, fieldsProblem } from "./fields.ts";
 import type { Grant } from "./grant.ts";
@@ -212,10 +217,10 @@ function conditionsOf(
   label: string,
 ): readonly (readonly [string, Condition])[] | string {
   if (value === undefined) return [];
-  if (!isRecord(value)) return `${label} must map a name to a condition`;
+  if (!isCondition(value)) return `${label} must map a name to a condition`;
   const out: [string, Condition][] = [];
   for (const [name, condition] of Object.entries(value)) {
-    if (!isRecord(condition)) return `${label}.${name} must be a condition`;
+    if (!isCondition(condition)) return `${label}.${name} must be a condition`;
     out.push([name, condition]);
   }
   return out;
@@ -252,10 +257,10 @@ export function admitGrant(
   if (when !== undefined && !isStringList(when)) {
     return fail("when must be a list of condition names");
   }
-  if (where !== undefined && !isRecord(where)) {
+  if (where !== undefined && !isCondition(where)) {
     return fail("where must be a condition");
   }
-  if (input !== undefined && !isRecord(input)) {
+  if (input !== undefined && !isCondition(input)) {
     return fail("input must be a condition");
   }
   const ancestors = conditionsOf(parents, "parents");

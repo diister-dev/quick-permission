@@ -39,6 +39,10 @@ function isPlain(value: object): boolean {
   return prototype === Object.prototype || prototype === null;
 }
 
+export function isCondition(value: unknown): value is Condition {
+  return isRecord(value) && (isPlain(value) || Object.keys(value).length > 0);
+}
+
 export function isEmpty(condition: Condition | undefined): boolean {
   return condition === undefined || Object.keys(condition).length === 0;
 }

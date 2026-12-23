@@ -3,8 +3,9 @@ import {
   allOf,
   type Condition,
   holds,
+  isCondition,
   isEmpty,
-  isRecord,
+  validateCondition,
 } from "../condition.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
@@ -283,11 +284,12 @@ export function createEvaluator(
           if (rows === undefined) {
             unlistable ??= rule.name;
           } else if (rows !== null) {
-            if (!isRecord(rows) || typeof rows.then === "function") {
+            if (!isCondition(rows) || typeof rows.then === "function") {
               throw new Error(
                 `rows of rule "${rule.name}" must return a condition or null`,
               );
             }
+            validateCondition(rows);
             parts.push(rows);
           }
           continue;

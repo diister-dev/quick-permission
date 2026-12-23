@@ -3,6 +3,7 @@ import {
   ALL,
   action,
   createSystem,
+  defineRule,
   entity,
   type Grant,
   list,
@@ -142,6 +143,61 @@ test("scope: a grant no list can filter is dropped and reported, the others stay
   assert(one.ok);
   assertEquals(one.query.filter, { _id: "note:b" });
   assertEquals(await pinned.reach("notes.list"), "some");
+});
+
+test("scope: rows that are no condition cost their grant, not the list", async () => {
+  const malformed = [
+    () => ({ org: undefined }),
+    () => ({ $where: "true" }),
+    () => new Map([["org", "acme"]]),
+    () => new Date(0),
+    () => [],
+    async () => ({ org: "acme" }),
+  ];
+  for (const rows of malformed) {
+    const note = entity("note", { load: (id) => ({ _id: id }) });
+    const notes = permissions(note, "notes", {
+      list: action({
+        rules: [
+          defineRule({
+            name: "own",
+            when: "own",
+            perDocument: true,
+            check: () => true,
+            rows: rows as never,
+          }),
+        ],
+      }),
+    });
+    const ruled = { key: "notes.list", on: ["note:*"], when: ["own"] };
+    const contextOf = (...grants: Grant[]) =>
+      createSystem({
+        permissions: [notes],
+        providers: [() => grants],
+      }).context({ subject: { id: "account:ada" } });
+    assertEquals((await contextOf(ruled).scope("notes.list")).ok, false);
+    const beside = await contextOf(ruled, {
+      key: "notes.list",
+      on: ["note:b"],
+    }).scope("notes.list");
+    assert(beside.ok);
+    assertEquals(beside.query.filter, { _id: "note:b" });
+  }
+});
+
+test("grant: a Map or a Date is not an empty condition", async () => {
+  const map = new Map([["status", "draft"]]);
+  const odd = [
+    { where: map },
+    { where: new Date(0) },
+    { parents: new Map([["workspace", { archived: false }]]) },
+    { parents: { workspace: map } },
+  ];
+  for (const restriction of odd) {
+    const grant = { key: "pages.list", on: [W1, "page:*"], ...restriction };
+    const ctx = contextWith(grant as unknown as Grant);
+    assertEquals((await ctx.check("pages.list", W1, "page:a1")).ok, false);
+  }
 });
 
 test("reach: a grant on one parent does not reach every parent", async () => {
