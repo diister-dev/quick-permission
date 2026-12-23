@@ -763,11 +763,20 @@ list. The supported operators are `$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`,
 Any other operator is refused, among them the ones able to run code (`$where`,
 `$expr`, `$function`). A grant that holds one is refused when it enters
 (through `onGrantRejected` for a provider), and the storage adapters refuse a
-plan that holds one. A condition the database could not read, or would read
-otherwise than a check, is refused the same way: `{ $in: "x" }`, an empty
-`$and`, an operator beside a plain field, a pattern with `\u` or a lookbehind of
-variable length, an ordering on a list or an object. `$type` takes one of
-`number`, `string`, `bool`, `array`, `null`, `date`, `objectId`, `object`.
+plan that holds one. A `where`, a `related` or the `rows` of a rule that the
+database could not read, or would read otherwise than a check, is refused the
+same way: `{ $in: "x" }`, an empty `$and`, an operator beside a plain field.
+`$type` takes one of `number`, `string`, `bool`, `array`, `null`, `date`,
+`objectId`, `object`. `parents` and `input` never reach the database and are not
+held to this.
+
+MongoDB reads patterns with PCRE, a check with JavaScript. `mongo()` rewrites a
+pattern where the two differ (`$`, `.`, `\s`, the `s` flag, `\u00c9`,
+`[\w-.]`...), so a list keeps the rows a check accepts, and leaves the others
+as they are. A pattern that PCRE alone or JavaScript alone understands is
+refused: `\A`, `\Q`, `\p{L}` without the `u` flag, a script property, a
+lookbehind of variable length, a reference to a group that may not have
+matched, the `x` and `y` options.
 
 Values are compared within one type, as MongoDB does: numbers (`Long` and
 `bigint` included), dates, strings and ids are never equal to one another nor
@@ -1270,6 +1279,13 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   by hand.
 - **`ALL` is the string `"all"`.** An entity whose reference is literally
   `"all"` cannot be told apart from it in `set.grant`.
+- **A few characters are still matched differently by a list.** MongoDB takes an
+  emoji for one character, where a pattern without the `u` flag takes it for
+  two; with the `i` flag it folds `ſ` with `s` and the Kelvin sign with `k`; and
+  it does not take the line separators U+2028 and U+2029 for spaces or ends of
+  line.
+- **Two objects with the same fields in another order** are equal for a check,
+  not for MongoDB.
 - **`typedRefs` keeps `*` for wildcards.** A wildcard is one `*` at the end. A
   grant on `"document:a**"`, `"document:*a"` or `"document:a*b"` is refused,
   so an id that holds a `*` needs another `RefConvention`.

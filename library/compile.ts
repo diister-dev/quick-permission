@@ -4,7 +4,7 @@ import {
   isCondition,
   isRecord,
 } from "./condition.ts";
-import { inputShapeProblem, shapeProblem } from "./condition-shape.ts";
+import { shapeProblem } from "./condition-shape.ts";
 import type { Catalogue, EntityModel, KeyModel } from "./engine/model.ts";
 import { type FieldSelection, fieldsProblem } from "./fields.ts";
 import type { Grant } from "./grant.ts";
@@ -314,11 +314,11 @@ export function admitGrant(
     if (!relation) return fail(`unknown relation "${name}"`);
     slots[relation.id] = condition;
   }
-  for (const condition of Object.values(slots)) {
-    const forbidden = conditionProblem(condition);
-    if (forbidden !== null) return fail(forbidden);
-    const malformed = shapeProblem(condition);
-    if (malformed !== null) return fail(malformed);
+  for (const [slot, condition] of Object.entries(slots)) {
+    const listed = !model.parents.has(slot);
+    const problem =
+      conditionProblem(condition) ?? (listed ? shapeProblem(condition) : null);
+    if (problem !== null) return fail(problem);
   }
   for (const name of when ?? []) {
     if (!model.conditions.has(name)) {
@@ -326,7 +326,7 @@ export function admitGrant(
     }
   }
   if (input !== undefined) {
-    const forbidden = conditionProblem(input) ?? inputShapeProblem(input);
+    const forbidden = conditionProblem(input);
     if (forbidden !== null) return fail(forbidden);
     if (model.kind === "action" && !model.input) {
       return fail("an input constraint is set on a key that reads no input");

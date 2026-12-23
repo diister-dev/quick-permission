@@ -16,7 +16,7 @@ import {
   type QueryOperation,
   type Tester,
 } from "./core.ts";
-import { equals, isArray, isLess, type Key, typed } from "./utils.ts";
+import { isArray, type Key, orderOf, typed } from "./utils.ts";
 
 // The exact opposite of a positive operator, whatever the array rules let that
 // operator see, a path with no value to try included.
@@ -321,14 +321,16 @@ export const $in = (
   name: string,
 ): $In => new $In(params, owneryQuery, options, name);
 
-export const $lt = numericalOperation((params) => (b) => isLess(b, params));
-export const $lte = numericalOperation(
-  (params) => (b) => isLess(b, params) || equals(b, params),
-);
-export const $gt = numericalOperation((params) => (b) => isLess(params, b));
-export const $gte = numericalOperation(
-  (params) => (b) => isLess(params, b) || equals(b, params),
-);
+const ordered = (accepts: (order: number) => boolean) =>
+  numericalOperation((bound) => (value) => {
+    const order = orderOf(value, bound);
+    return order !== undefined && accepts(order);
+  });
+
+export const $lt = ordered((order) => order < 0);
+export const $lte = ordered((order) => order <= 0);
+export const $gt = ordered((order) => order > 0);
+export const $gte = ordered((order) => order >= 0);
 
 export const $exists = (
   params: boolean,

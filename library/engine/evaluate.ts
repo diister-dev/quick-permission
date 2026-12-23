@@ -10,6 +10,7 @@ import {
 import { shapeProblem } from "../condition-shape.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
+import { sharedPattern } from "../pattern.ts";
 import type { Alternative, Through } from "../storage/plan.ts";
 import type { Loader } from "./loader.ts";
 import type {
@@ -85,7 +86,12 @@ function startingWith(prefix: string): string | undefined {
   const literal = prefix
     .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
     .replaceAll("\0", "\\x00");
-  return literal.length > LONGEST_PATTERN ? undefined : `^${literal}`;
+  if (literal.length > LONGEST_PATTERN) return undefined;
+  try {
+    return sharedPattern(`^${literal}`, "").source;
+  } catch {
+    return undefined;
+  }
 }
 
 export function createEvaluator(

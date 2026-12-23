@@ -400,6 +400,206 @@ test(
   },
 );
 
+const TEXTS = [
+  "",
+  "x",
+  "x\n",
+  "X",
+  "fx",
+  "foox",
+  "barx",
+  "foob",
+  "xy",
+  "aab",
+  "aaab",
+  "*x",
+  "a-1",
+  "a.b",
+  "a\nb",
+  "a\rb",
+  "a\u00a0b",
+  "a b",
+  "é",
+  "É",
+  "[",
+  ".",
+  "1",
+  "\x01",
+  "\x0b",
+  "ada.love-lace@example.com",
+  "a{,2}",
+  "aa",
+  "ab\nx",
+];
+
+const PATTERNS: readonly RegExp[] = [
+  /(?<!foo|bar)x/,
+  /(?<=foo|x)y/,
+  /(?<=a{2})b/,
+  /(?<=[*+])x/,
+  /[a-z-\d]/,
+  /[[.]/,
+  /[[]/,
+  /[^[.]/,
+  /\cA/,
+  /(?<é>a)/,
+  /^\p{L}$/u,
+  /^[\w-.]+@/,
+  /^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$/,
+  /\u00c9/,
+  /[\u00c0-\u00ff]/i,
+  /\u{e9}/u,
+  /x$/,
+  /^x$/m,
+  /^b$/m,
+  /^.+$/,
+  /^.+$/m,
+  /^a.b$/,
+  /^a.b$/s,
+  /x/g,
+  /^a.b$/g,
+  /X/i,
+  /\s/,
+  /^\S+$/,
+  /^[^\S]$/,
+  /a[\S\n]b/,
+  /[^\S ]/,
+  /[\s\S]/,
+  /\v/,
+  /a{,2}/,
+  /^a{2}$/,
+  ...["[^]", "[]", "[\\1]"].map((source) => new RegExp(source)),
+  /(a)\1/,
+  /(?<n>a)\k<n>/,
+  /a|/,
+  /[\b]/,
+  /(?:fo+|ba)[orx]+$/,
+];
+
+test("a list reads every accepted pattern as a check does", LIMIT, async () => {
+  const client = new MongoClient(MONGO_URL);
+  await client.connect();
+  const db = client.db(`qp_patterns_${process.pid}`);
+  try {
+    await db.dropDatabase();
+    const rows = TEXTS.map((text, index) => ({ _id: `doc:${index}`, text }));
+    await db.collection<Row>("docs").insertMany(rows);
+    const doc = entity("doc", {
+      load: (id) => rows.find((row) => row._id === id),
+    });
+    const docs = permissions(doc, "docs", { read: action() });
+    for (const pattern of PATTERNS) {
+      const { source, flags } = pattern;
+      const kept = rows.filter(({ text }) => {
+        pattern.lastIndex = 0;
+        return pattern.test(text);
+      });
+      const others = rows.filter((row) => !kept.includes(row));
+      const cases = [
+        [{ text: pattern }, kept],
+        [{ text: { $regex: pattern } }, kept],
+        [{ text: { $regex: source, $options: flags } }, kept],
+        [{ text: { $in: [pattern, "none"] } }, kept],
+        [{ text: { $not: pattern } }, others],
+        [{ $nor: [{ text: { $regex: source, $options: flags } }] }, others],
+      ] as const;
+      for (const [where, expected] of cases) {
+        const label = `${pattern} in ${JSON.stringify(where)}`;
+        const ids = expected.map((row) => row._id);
+        const ctx = createSystem({
+          permissions: [docs],
+          providers: [() => [docs.grant("read", { on: ALL, where })]],
+        }).context({ subject: { id: "user:1" } });
+        const checked: string[] = [];
+        for (const { _id } of rows) {
+          if ((await ctx.check("docs.read", _id)).ok) checked.push(_id);
+        }
+        assertEquals(checked, ids, label);
+        const scope = await ctx.scope("docs.read");
+        assert(scope.ok, label);
+        const listed = await db
+          .collection<Row>("docs")
+          .find(scope.query.filter)
+          .toArray();
+        assertEquals(
+          listed.map((row) => row._id),
+          ids,
+          label,
+        );
+      }
+    }
+  } finally {
+    await db.dropDatabase();
+    await client.close();
+  }
+});
+
+test(
+  "conditions 40 groups deep, and bounds on lists, are listed",
+  LIMIT,
+  async () => {
+    const client = new MongoClient(MONGO_URL);
+    await client.connect();
+    const db = client.db(`qp_deep_${process.pid}`);
+    try {
+      await db.dropDatabase();
+      const rows = [
+        { _id: "doc:a", at: [0], kind: 1 },
+        { _id: "doc:b", at: [1, 2], kind: 2 },
+        { _id: "doc:c", at: { x: 1 }, kind: 1 },
+        { _id: "doc:d", at: [], kind: 3 },
+      ];
+      await db.collection<Row>("docs").insertMany(rows);
+      const doc = entity("doc", {
+        load: (id) => rows.find((row) => row._id === id),
+      });
+      const docs = permissions(doc, "docs", { read: action() });
+      let deep: Condition = { kind: 1 };
+      for (let level = 0; level < 40; level++) deep = { $or: [deep] };
+      const cases = [
+        [deep, ["doc:a", "doc:c"]],
+        [{ at: { $lt: [1] } }, ["doc:a", "doc:d"]],
+        [{ at: { $gte: [1, 2] } }, ["doc:b"]],
+        [{ at: { $gt: {} } }, ["doc:c"]],
+        [{ $or: [{ kind: 3 }, { at: { $eq: { $regex: 1 } } }] }, ["doc:d"]],
+      ] as const;
+      for (const [where, ids] of cases) {
+        const scope = await createSystem({
+          permissions: [docs],
+          providers: [
+            () => [
+              docs.grant("read", { on: ALL, where }),
+              docs.grant("read", { on: "doc:none" }),
+            ],
+          ],
+        })
+          .context({ subject: { id: "user:1" } })
+          .scope("docs.read");
+        assert(scope.ok);
+        const listed = await db
+          .collection<Row>("docs")
+          .find(scope.query.filter)
+          .toArray();
+        const label = JSON.stringify(where);
+        assertEquals(
+          listed.map((row) => row._id),
+          [...ids],
+          label,
+        );
+        const inMemory = memory().compile(scope.plan);
+        assertEquals(
+          rows.filter((row) => inMemory(row)).map((row) => row._id),
+          [...ids],
+          label,
+        );
+      }
+    } finally {
+      await db.dropDatabase();
+      await client.close();
+    }
+  },
+);
+
 const MALFORMED: readonly Condition[] = [
   { kind: { $in: "x" } },
   { kind: { $nin: null } },
@@ -422,13 +622,16 @@ const MALFORMED: readonly Condition[] = [
   { kind: { $type: "text" } },
   { kind: { $regex: 1 } },
   { kind: { $regex: "(" } },
-  { kind: { $regex: "[^]" } },
-  { kind: { $regex: "\\u0041" } },
-  { kind: { $regex: "a\0b" } },
-  { kind: { $regex: "a", $options: "g" } },
+  { kind: { $regex: "(?<=a+)b" } },
+  { kind: { $regex: "\\Adoc" } },
+  { kind: { $regex: "\\p{L}" } },
+  { kind: { $regex: "\\p{Script=Greek}", $options: "u" } },
+  { kind: { $regex: "(a)?\\1b" } },
+  { kind: { $regex: "(?:[a-f]){9000}" } },
+  { kind: { $regex: "a", $options: "x" } },
+  { kind: { $regex: "a", $options: "y" } },
   { kind: { $options: "i" } },
   { kind: { $ne: /a/ } },
-  { kind: { $gt: ["a"] } },
   { kind: new Date(Number.NaN) },
   { kind: 1n << 70n },
   { "ki\0nd": 1 },

@@ -1,8 +1,16 @@
 import { type Condition, isCondition, isRecord } from "./condition.ts";
+import { sharedPattern } from "./pattern.ts";
 import { bsonType } from "./sift/utils.ts";
 
 const GROUPS: ReadonlySet<string> = new Set(["$and", "$or", "$nor"]);
-const ORDERINGS: ReadonlySet<string> = new Set(["$gt", "$gte", "$lt", "$lte"]);
+const COMPARISONS: ReadonlySet<string> = new Set([
+  "$eq",
+  "$ne",
+  "$gt",
+  "$gte",
+  "$lt",
+  "$lte",
+]);
 const TYPES: ReadonlySet<unknown> = new Set([
   "number",
   "string",
@@ -14,16 +22,8 @@ const TYPES: ReadonlySet<unknown> = new Set([
   "object",
 ]);
 
-const DEEPEST = 50;
-const LONGEST_PATTERN = 32_000;
-const UNSHARED_SYNTAX: readonly RegExp[] = [
-  /\[\^?\]/,
-  /\[[^\]]*\[[.=:]/,
-  /\[[^\]]*(\\[dDsSwW]-[^\]]|[^\]]-\\[dDsSwW])/,
-  /\\(?![bBdDfnrsStvwW]|x[\da-fA-F]{2}|k<)[a-zA-Z]/,
-  /\(\?<[=!][^)]*[*+?{|]/,
-  /\(\?<(?![=!]|[a-zA-Z_]\w*>)/,
-];
+// MongoDB takes 200 levels; a list wraps the condition of a grant in a few.
+const DEEPEST = 160;
 
 type Place = { readonly path: string; readonly depth: number };
 
@@ -54,18 +54,10 @@ function checkName(name: string, at: Place): void {
 }
 
 function checkPattern(source: string, flags: string, at: Place): void {
-  if (source.includes("\0")) fail(at, "a pattern holds a null byte");
-  if (source.length > LONGEST_PATTERN) fail(at, "the pattern is too long");
-  if (!/^[imsu]*$/.test(flags)) fail(at, `unknown pattern options "${flags}"`);
-  new RegExp(source, flags);
-  const syntax = source.replace(/\\[^a-zA-Z0-9]/g, "_");
-  const groups = syntax.match(/\((?!\?)|\(\?<(?![=!])/g)?.length ?? 0;
-  const references = [...syntax.matchAll(/\\([1-9]\d*)/g)];
-  if (
-    UNSHARED_SYNTAX.some((unshared) => unshared.test(syntax)) ||
-    references.some(([, group]) => Number(group) > groups)
-  ) {
-    fail(at, "MongoDB does not read this pattern syntax as JavaScript does");
+  try {
+    sharedPattern(source, flags);
+  } catch (error) {
+    fail(at, error instanceof Error ? error.message : String(error));
   }
 }
 
@@ -116,13 +108,13 @@ function checkList(operator: string, value: unknown, at: Place): void {
 }
 
 function checkRegex(operators: Condition, at: Place): void {
-  const { $regex, $options = "" } = operators;
-  if (typeof $options !== "string") fail(at, "$options needs a text");
-  if (typeof $regex === "string") checkPattern($regex, $options, at);
+  const { $regex, $options } = operators;
+  if ($options !== undefined && typeof $options !== "string") {
+    fail(at, "$options needs a text");
+  }
+  if (typeof $regex === "string") checkPattern($regex, $options ?? "", at);
   else if (!($regex instanceof RegExp)) fail(at, "$regex needs a pattern");
-  else if ($options !== "" && $regex.flags !== "") {
-    fail(at, "the pattern has options of its own");
-  } else checkPattern($regex.source, $options || $regex.flags, at);
+  else checkPattern($regex.source, $options ?? $regex.flags, at);
 }
 
 function checkElements(value: unknown, at: Place): void {
@@ -135,14 +127,9 @@ function checkOperators(value: unknown, at: Place): void {
   if (!holdsOperators(value)) fail(at, "operators are expected here");
   for (const [operator, operand] of Object.entries(value)) {
     const here = under(at, operator);
-    if (ORDERINGS.has(operator) || operator === "$eq" || operator === "$ne") {
+    if (COMPARISONS.has(operator)) {
       if (operand instanceof RegExp) fail(here, "use $regex for a pattern");
       checkValue(operand, here);
-      const whole = Array.isArray(operand) || isRecord(operand);
-      const single = operand instanceof Date || (whole && isBson(operand));
-      if (ORDERINGS.has(operator) && whole && !single) {
-        fail(here, "only single values have an order");
-      }
     } else if (["$in", "$nin", "$all"].includes(operator)) {
       checkList(operator, operand, here);
     } else if (operator === "$not") {
@@ -193,21 +180,14 @@ function checkFields(value: unknown, at: Place): void {
   }
 }
 
-function problemOf(check: () => void): string | null {
+// A list hands every grant's condition to MongoDB in one query: one that the
+// database cannot read, or reads otherwise than a check, is refused up front. A
+// condition on a parent or on the input never leaves the process.
+export function shapeProblem(condition: unknown): string | null {
   try {
-    check();
+    checkFields(condition, { path: "$", depth: 0 });
     return null;
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-}
-
-// A list hands every grant's condition to MongoDB in one query: one that the
-// database cannot read, or reads otherwise than a check, is refused up front.
-export function shapeProblem(condition: unknown): string | null {
-  return problemOf(() => checkFields(condition, { path: "$", depth: 0 }));
-}
-
-export function inputShapeProblem(condition: unknown): string | null {
-  return problemOf(() => checkElements(condition, { path: "$", depth: 0 }));
 }

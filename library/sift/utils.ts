@@ -40,6 +40,7 @@ export const typed = (value: unknown): Typed => {
   if (typeof value !== "object") return { type: typeof value, value };
   if (value instanceof Date) return { type: "date", value: value.getTime() };
   if (isArray(value)) return { type: "array", value };
+  if (value instanceof RegExp) return { type: "regex", value: String(value) };
   const bson = bsonType(value);
   if (bson === "ObjectId" || bson === "ObjectID") {
     return { type: "id", value: String(value) };
@@ -54,22 +55,60 @@ export const typed = (value: unknown): Typed => {
   return { type: "object", value };
 };
 
-const ORDERED: ReadonlySet<string> = new Set([
+// The order BSON gives to the types, as met inside a list or an object.
+const TYPE_ORDER: readonly string[] = [
+  "null",
   "number",
   "string",
-  "date",
+  "object",
+  "array",
+  "Binary",
   "id",
   "boolean",
-]);
+  "date",
+  "Timestamp",
+  "regex",
+];
 
-export const isLess = (a: unknown, b: unknown): boolean => {
+const compareInside = (a: unknown, b: unknown): number => {
+  const left = TYPE_ORDER.indexOf(typed(a).type);
+  const right = TYPE_ORDER.indexOf(typed(b).type);
+  if (left !== right) return left - right;
+  const order = orderOf(a, b);
+  if (order !== undefined) return order;
+  return Number(!Number.isNaN(a)) - Number(!Number.isNaN(b));
+};
+
+const compareFields = (a: object, b: object): number => {
+  const left = Object.entries(a);
+  const right = Object.entries(b);
+  for (const [index, [name, value]] of left.entries()) {
+    if (index >= right.length) return 1;
+    const [other, against] = right[index];
+    const types =
+      TYPE_ORDER.indexOf(typed(value).type) -
+      TYPE_ORDER.indexOf(typed(against).type);
+    if (types !== 0) return types;
+    if (name !== other) return name < other ? -1 : 1;
+    const order = compareInside(value, against);
+    if (order !== 0) return order;
+  }
+  return left.length - right.length;
+};
+
+// Below zero when a comes first, above when b does, undefined when the two have
+// no order: they are of different types, or one is not a number.
+export const orderOf = (a: unknown, b: unknown): number | undefined => {
   const left = typed(a);
   const right = typed(b);
-  return (
-    left.type === right.type &&
-    ORDERED.has(left.type) &&
-    (left.value as number) < (right.value as number)
-  );
+  if (left.type !== right.type) return undefined;
+  if (left.type === "array" || left.type === "object") {
+    return compareFields(left.value as object, right.value as object);
+  }
+  if (equals(a, b)) return 0;
+  const [x, y] = [left.value as number, right.value as number];
+  if (x < y) return -1;
+  return x > y ? 1 : undefined;
 };
 
 export const coercePotentiallyNull = (value: unknown): unknown =>
