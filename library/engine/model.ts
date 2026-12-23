@@ -23,7 +23,6 @@ export type ConditionContext = Facts & { readonly grant: Grant };
 export type NamedCondition = {
   readonly name: string;
   readonly needsDoc: boolean;
-  readonly field?: string;
   readonly rows?: (subjectId: string) => Condition;
   readonly whenUnknown: "allow" | "deny";
   holds(doc: unknown, context: ConditionContext): boolean;
@@ -93,7 +92,6 @@ export type KeyModel = {
   readonly fields: "doc" | "input" | null;
   readonly input: boolean;
   readonly forbid: readonly string[];
-  readonly targetConstraint: boolean;
   readonly rules: readonly CustomRule[];
   readonly parents: ReadonlySet<string>;
   readonly conditions: ReadonlySet<string>;

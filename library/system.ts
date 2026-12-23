@@ -444,7 +444,7 @@ export function createSystem<
             return {
               ok: false,
               reasons: [
-                `rule "${decision.unlistable}" of "${key}" decides per document and declares no rows`,
+                `${decision.unlistable} of "${key}" decides per document and declares no rows`,
               ],
             };
           }

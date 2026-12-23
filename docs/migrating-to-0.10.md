@@ -42,7 +42,7 @@ Blocks marked `0.9` show the old API; every other block runs against 0.10.
 | `seg` | removed: segments come from the entities |
 | `defineRule({ kind, needs, flag, check })` | `defineRule({ name, when, perDocument, check, rows })` (section 4) |
 | `inputMatch()` | `action({ input: true })` and the grant's `input` |
-| `matchPath()` | built in: `targetConstraint` (default `true`) |
+| `matchPath()` | built in: a grant on some ids lists only these rows |
 | `requireSelf({ flag })` | condition `{ self: true }` and grant `when` |
 | `applyFilter`, `pickFields` | removed: `check` and `scope.project` return trimmed documents |
 | `isCapabilityQuery` | removed: the method states the question (`check` or `could` / `reach` / `scope`) |
@@ -306,7 +306,7 @@ const document = workspace.child("document", {
 | `requireSelf({ flag: "self" })` | `conditions: { self: { self: true } }` on the entity |
 | `documentOf.requireTruthy()` | `verifyExists: true` on the entity |
 | a rule that denies when the subject is the author | `action({ forbid: ["author"] })` |
-| `matchPath()` | nothing: `targetConstraint` is on by default |
+| `matchPath()` | nothing: a grant on some ids lists only these rows |
 
 ### Intermediate to bundle and list
 

@@ -148,6 +148,87 @@ test("scope: a grant no list can filter is dropped and reported, the others stay
   assertEquals(await pinned.reach("notes.list"), "some");
 });
 
+test("scope: what only a document decides is refused, never listed", async () => {
+  type Note = { _id: string; hidden: boolean };
+  const rows: Note[] = [
+    { _id: "note:1", hidden: false },
+    { _id: "note:2", hidden: true },
+  ];
+  const note = entity("note", {
+    load: (id) => rows.find((row) => row._id === id),
+    conditions: {
+      visible: { test: (doc) => !doc.hidden, whenUnknown: "allow" },
+      hidden: { test: (doc) => doc.hidden },
+    },
+  });
+  const notes = permissions(note, "notes", {
+    read: action(),
+    remove: action({ forbid: ["hidden"] }),
+  });
+  const ctx = createSystem({
+    permissions: [notes],
+    providers: [
+      () => [
+        notes.grant("read", { on: ALL, when: ["visible"] }),
+        notes.grant("remove", { on: ALL }),
+      ],
+    ],
+  }).context({ subject: { id: "account:ada" } });
+  for (const [key, name] of [
+    ["notes.read", "visible"],
+    ["notes.remove", "hidden"],
+  ] as const) {
+    assertEquals((await ctx.check(key, "note:1")).ok, true);
+    assertEquals((await ctx.check(key, "note:2")).ok, false);
+    assertEquals(await ctx.reach(key), "some");
+    assertEquals(await ctx.scope(key), {
+      ok: false,
+      reasons: [
+        `condition "${name}" of "${key}" decides per document and declares no rows`,
+      ],
+    });
+  }
+});
+
+test("scope: forbidding an owner or a member hides exactly the rows a check refuses", async () => {
+  type Note = { _id: string; person?: unknown };
+  const rows: Note[] = [
+    { _id: "note:one", person: "account:ada" },
+    { _id: "note:list", person: ["account:bob", "account:ada"] },
+    { _id: "note:other", person: ["account:bob"] },
+    { _id: "note:none" },
+  ];
+  const note = entity("note", {
+    load: (id): Note | undefined => rows.find((row) => row._id === id),
+    conditions: { owned: { owner: "person" }, shared: { member: "person" } },
+  });
+  const expected = {
+    owned: ["note:list", "note:other", "note:none"],
+    shared: ["note:one", "note:other", "note:none"],
+  };
+  for (const name of ["owned", "shared"] as const) {
+    const notes = permissions(note, "notes", {
+      remove: action({ forbid: [name] }),
+    });
+    const ctx = createSystem({
+      permissions: [notes],
+      providers: [() => [notes.grant("remove", { on: ALL })]],
+      storage: memory(),
+    }).context({ subject: { id: "account:ada" } });
+    const checked: string[] = [];
+    for (const { _id } of rows) {
+      if ((await ctx.check("notes.remove", _id)).ok) checked.push(_id);
+    }
+    assertEquals(checked, expected[name]);
+    const scope = await ctx.scope("notes.remove");
+    assert(scope.ok);
+    assertEquals(
+      rows.filter((row) => scope.query(row)).map((row) => row._id),
+      checked,
+    );
+  }
+});
+
 test("scope: rows that are no condition cost their grant, not the list", async () => {
   const malformed = [
     () => ({ org: undefined }),

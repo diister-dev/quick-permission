@@ -20,7 +20,6 @@ export type ActionOptions<TMeta = unknown> = {
   readonly fields?: "doc" | "input";
   readonly input?: boolean;
   readonly forbid?: readonly string[];
-  readonly targetConstraint?: boolean;
   readonly rules?: readonly CustomRule[];
   readonly meta?: TMeta;
 };
@@ -253,7 +252,6 @@ function buildKey(
     fields,
     input: action?.input === true,
     forbid,
-    targetConstraint: action?.targetConstraint !== false,
     rules,
     parents,
     conditions,

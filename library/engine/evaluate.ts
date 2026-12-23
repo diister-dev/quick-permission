@@ -161,7 +161,7 @@ export function createEvaluator(
         }
       }
 
-      if (model.targetConstraint && !known) {
+      if (!known) {
         const pinned = grant.on[subject.depth];
         if (pinned !== undefined && !refs.isWildcard(pinned)) {
           parts.push({ [subject.idField]: pinned });
@@ -206,6 +206,7 @@ export function createEvaluator(
           parts.push(named.rows(facts.subject.id));
         } else if (named.whenUnknown === "allow") {
           undecided = true;
+          unlistable ??= `condition "${name}"`;
         } else {
           return deny(`condition "${name}" cannot be decided without a target`);
         }
@@ -224,10 +225,11 @@ export function createEvaluator(
           if (named.holds(doc, context)) {
             return deny(`forbidden when "${name}" holds`);
           }
-        } else if (named.field !== undefined) {
-          parts.push({ [named.field]: { $ne: facts.subject.id } });
+        } else if (named.rows !== undefined) {
+          parts.push({ $nor: [named.rows(facts.subject.id)] });
         } else {
           undecided = true;
+          unlistable ??= `condition "${name}"`;
         }
       }
     }
@@ -283,7 +285,7 @@ export function createEvaluator(
         if (rule.perDocument && !concrete) {
           const rows = rule.rows?.(ruleContext);
           if (rows === undefined) {
-            unlistable ??= rule.name;
+            unlistable ??= `rule "${rule.name}"`;
           } else if (rows !== null) {
             if (!isCondition(rows) || typeof rows.then === "function") {
               throw new Error(

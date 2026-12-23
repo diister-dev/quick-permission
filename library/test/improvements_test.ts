@@ -196,7 +196,10 @@ test("forbid: an interdiction binds every grant and filters bulk rows", async ()
   );
   const scope = await ada.scope("notes.delete");
   assert(scope.ok);
-  assertEquals(scope.query.filter, { authorId: { $ne: "user:1" } });
+  assertEquals(
+    (await scope.projectAll(space.all)).map((doc) => doc._id),
+    ["note:2"],
+  );
 });
 
 test("forbid: an unknown condition fails when the schema is declared", () => {
@@ -519,7 +522,7 @@ test("entity: a reference without a loader adds no document rule and reads nothi
   const catalogueModule = entity("module", {});
   const modules = permissions(catalogueModule, {
     "modules.read": action(),
-    "modules.configure": action({ targetConstraint: false }),
+    "modules.configure": action(),
   });
   const system = createSystem({
     permissions: [modules],
@@ -533,7 +536,10 @@ test("entity: a reference without a loader adds no document rule and reads nothi
   const ctx = system.context({ subject: { id: "user:1" } });
   assertEquals((await ctx.check("modules.read", "module:a")).ok, true);
   assertEquals((await ctx.check("modules.read", "module:b")).ok, false);
-  assertEquals(await ctx.reach("modules.configure"), "all");
+  const configurable = await ctx.scope("modules.configure");
+  assert(configurable.ok);
+  assertEquals(configurable.query.filter, { _id: "module:a" });
+  assertEquals(await ctx.reach("modules.configure"), "some");
   assertEquals(ctx.fetchCounters(), {});
 });
 

@@ -406,11 +406,12 @@ excludes with `forbid`.
 A condition without a field cannot become a row filter. On a question with no
 concrete document, a grant that needs it is refused, unless the condition is a
 `test` with `whenUnknown: "allow"`: then the grant passes and the answer stays
-partial (`reach` answers `some`, and `scope` relies on the per-row
-projection). `context` holds `subject`, `ids`, `input`, `at`, `ip` and the
-`grant`. A `forbid` condition with a field becomes a `$ne` row filter; one
-without a field is applied only on a concrete document, so a list query does
-not exclude its rows and the per-row projection drops them.
+partial (`reach` answers `some`), and `scope` refuses the key, since no query
+could leave out the rows the test refuses. `context` holds `subject`, `ids`,
+`input`, `at`, `ip` and the `grant`. `forbid` turns the row filter of a
+condition into its opposite, and `scope` refuses a key that forbids a condition
+without one. To list such a key, replace the condition by a
+[custom rule](#custom-rules) that gives its `rows`.
 
 ```ts
 held.set("account:bob", [
@@ -451,7 +452,6 @@ Each key is `<prefix>.<name>`. Without a prefix, the names are the full keys.
 | `fields` | `"doc"`: a check returns the document trimmed to the grant's `fields`. `"input"`: a check returns the input trimmed to the grant's `fields` |
 | `input` | `true`: a grant may carry an `input` condition, tested against the input of the check |
 | `forbid` | names of the entity's conditions that deny the action for every grant when they hold, or when the document they read is not found |
-| `targetConstraint` | default `true`: a grant that pins one document adds `{ [idField]: id }` to the list filter, and one on `"document:acme-*"` the ids that start with `document:acme-`. `false` leaves it out |
 | `rules` | [custom rules](#custom-rules) |
 | `meta` | free metadata, returned by the [catalog](#catalog-and-introspection) |
 
@@ -472,7 +472,7 @@ links the declaration cannot express. A bundle accepts `on`, `fields: "doc"`,
 ```ts
 const reviews = permissions(document, "reviews", {
   read: action({ fields: "doc", meta: { label: "Read for review" } }),
-  approve: action({ targetConstraint: false }),
+  approve: action(),
   everything: bundle(["read", "approve", external("workspaces.documents.read")]),
 });
 
@@ -702,7 +702,8 @@ The query restricts rows within the parents you named. Selecting the children
 of those parents (here, `workspaceId`) stays your job: the library does not
 know which field links a child to its parent. `scope` refuses (`ok: false`)
 when the parents are not concrete, and when a passing grant meets a
-per-document rule that declares no `rows`.
+per-document rule that declares no `rows`, or a condition only the document can
+decide (`whenUnknown: "allow"`, or a `forbid` without a row filter).
 
 ```ts
 held.set("account:bob", [
