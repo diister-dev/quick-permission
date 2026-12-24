@@ -9,8 +9,10 @@
   "publish": {
     "include": [
       "*.ts",
-      "storage/**/*.ts",
+      "condition/**/*.ts",
+      "declare/**/*.ts",
       "engine/**/*.ts",
+      "storage/**/*.ts",
       "README.md",
       "LICENSE",
       "jsr.json"

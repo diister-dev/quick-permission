@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { compileCondition as compileSpec } from "../condition.ts";
+import { compileCondition as compileSpec } from "../condition/condition.ts";
 import { memory, type Related } from "../storage/memory.ts";
 import {
   type MongoQuery,
@@ -107,6 +107,14 @@ const relatedTo =
 
 function runStage(rows: readonly Row[], stage: MongoStage): readonly Row[] {
   if ("$match" in stage) return rows.filter(compileSpec(stage.$match));
+  if ("$unset" in stage) {
+    const gone = stage.$unset as readonly string[];
+    return rows.map((row) =>
+      Object.fromEntries(
+        Object.entries(row).filter(([field]) => !gone.includes(field)),
+      ),
+    );
+  }
   const lookup = stage.$lookup as {
     from: string;
     as: string;
@@ -175,7 +183,7 @@ test("storage: conditions on the entity become one filter, no pipeline", () => {
     "d1",
     "d5",
   ]);
-  assertEquals(one, { filter: { status: "draft" } });
+  assertEquals(one, { filter: { $and: [{ status: "draft" }] } });
 
   const two = assertSameRows(
     planOf([
@@ -188,6 +196,31 @@ test("storage: conditions on the entity become one filter, no pipeline", () => {
   assertEquals(filterOf(two), {
     $or: [{ status: "draft" }, { folder: "f2", status: { $ne: "archived" } }],
   });
+});
+
+test("storage: a filter spread beside the caller's own fields loses neither", () => {
+  const other = { folder: "f2" };
+  const search = { $or: [{ status: "draft" }, { status: "archived" }] };
+  const plans = [
+    planOf([{ where: other }]),
+    planOf([{ where: other }, { where: { status: "missing" } }]),
+    planOf([{ where: { ...other, $and: [{ folder: { $ne: "f1" } }] } }]),
+  ];
+  for (const plan of plans) {
+    const filter = filterOf(mongo().compile(plan));
+    const { filter: given } = mongo().compile(plan) as { filter: Row };
+    for (const mine of [{ folder: "f1" }, search]) {
+      const expected = documents.filter(
+        (doc) => compileSpec(mine)(doc) && compileSpec(filter)(doc),
+      );
+      for (const spread of [
+        { ...mine, ...given },
+        { ...given, ...mine },
+      ]) {
+        assertEquals(documents.filter(compileSpec(spread)), expected);
+      }
+    }
+  }
 });
 
 test("storage: a relation is joined once and its static part is always applied", () => {

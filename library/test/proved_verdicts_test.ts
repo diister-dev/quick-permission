@@ -2,8 +2,13 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { test } from "node:test";
 import { MongoClient, ObjectId } from "mongodb";
-import { type Condition, holds, implies, type KeyOrder } from "../condition.ts";
-import { shapeProblem } from "../condition-shape.ts";
+import {
+  type Condition,
+  holds,
+  implies,
+  type KeyOrder,
+} from "../condition/condition.ts";
+import { shapeProblem } from "../condition/shape.ts";
 import { assert, assertEquals } from "./+assert.ts";
 
 const MONGO_URL =

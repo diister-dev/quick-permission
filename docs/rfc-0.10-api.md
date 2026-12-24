@@ -253,7 +253,7 @@ This is stricter than 0.9, which merged the conditions on the entity across gran
 
 Shipped in 0.10.0:
 
-- `mongo()`: returns `{ filter }` or `{ stages }`, never both. Without a relation, `filter` is the whole answer. With one, `stages` is a first `$match` on the entity (empty when an alternative has no condition on it), the `$lookup` stages, then the exact `$match`.
+- `mongo()`: returns `{ filter }` or `{ stages }`, never both. Without a relation, `filter` is the whole answer. With one, `stages` is a first `$match` on the entity (empty when an alternative has no condition on it), the `$lookup` stages, the exact `$match`, then an `$unset` of the joined rows. A `filter` that is not empty is one `$and`, so that a caller can spread it beside a field of their own.
 - `memory()`: returns a predicate `(doc, related?) => boolean`, where `related(relation)` gives the joined rows of a document. Without it, an alternative that goes through a relation never holds. Used by the tests and for small data sets, and proves the interface with a second real implementation.
 
 No SQL adapter in this version: it would not be verified. The interface is documented so one can be written.

@@ -16,7 +16,7 @@ import {
   type RuleContext,
   typedRefs,
 } from "../mod.ts";
-import { assert, assertEquals } from "./+assert.ts";
+import { assert, assertEquals, assertRejects } from "./+assert.ts";
 import { filterOf } from "./+query.ts";
 
 type Workspace = { _id: string; archived: boolean };
@@ -567,6 +567,58 @@ test("list: a condition its read action does not know refuses the query, unless 
   }
 });
 
+test("ids without a type are named as the mistake, by a check and by a list", async () => {
+  const memo = entity("memo", {
+    load: (id): { _id: unknown } => ({ _id: id }),
+  });
+  const memos = permissions(memo, "memos", {
+    read: action({ fields: "doc" }),
+    list: list("read"),
+  });
+  const contextWithOn = (on: string) =>
+    createSystem({
+      permissions: [memos],
+      providers: [() => [{ key: "memos.list", on: [on] }]],
+    }).context({ subject: { id: "ada" } });
+  const problem = (id: string) =>
+    `the id ${id} has no type: a "memo" is named like "memo:*", or as the "refs" of its entity says`;
+
+  const ctx = contextWithOn("memo:*");
+  assertEquals(await ctx.check("memos.read", "42"), {
+    ok: false,
+    reasons: ["no matching grant", problem('"42"')],
+  });
+  const scope = await ctx.scope("memos.list");
+  assert(scope.ok);
+  for (const id of ["42", 42]) {
+    await assertRejects(
+      () => scope.projectAll([{ _id: "memo:1" }, { _id: id }]),
+      Error,
+      `scope(memos.list): ${problem(JSON.stringify(id))}`,
+    );
+  }
+  assertEquals(await scope.projectAll([{ _id: "memo:1" }, { _id: "page:1" }]), [
+    { _id: "memo:1" },
+  ]);
+
+  const everything = await contextWithOn("*").scope("memos.list");
+  assert(everything.ok);
+  assertEquals(await everything.projectAll([{ _id: "42" }]), [{ _id: "42" }]);
+
+  const space = entity("space", {});
+  const pagesOf = permissions(space.child("page", {}), "pages", {
+    read: action(),
+  });
+  const inSpace = await createSystem({
+    permissions: [pagesOf],
+    providers: [() => [pagesOf.grant("read", { on: ALL })]],
+  })
+    .context({ subject: { id: "ada" } })
+    .scope("pages.read", "1");
+  assert(!inSpace.ok);
+  assert(inSpace.reasons.at(-1)?.includes('the id "1" has no type'));
+});
+
 test("reach: an empty condition restricts no row", async () => {
   const ctx = contextWith(pages.grant("read", { on: ALL, where: {} }));
   assertEquals(await ctx.reach("pages.read"), "all");
@@ -645,7 +697,7 @@ test("scope: a pattern reaches the query as it was written", async () => {
     }).context({ subject: { id: "account:ada" } });
     const scope = await ctx.scope("notes.list");
     assert(scope.ok);
-    assertEquals(scope.query, { filter: { text } });
+    assertEquals(filterOf(scope.query), { text });
   }
 });
 

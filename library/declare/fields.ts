@@ -1,4 +1,4 @@
-import { isRecord } from "./condition.ts";
+import { isRecord } from "../condition/condition.ts";
 
 export type FieldSelection = {
   readonly [field: string]: true | FieldSelection;

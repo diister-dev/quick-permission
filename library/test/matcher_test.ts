@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import { Decimal128, Long } from "mongodb";
-import { type Condition, holds, implies } from "../condition.ts";
+import { type Condition, holds, implies } from "../condition/condition.ts";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
 
 test("a value is compared with its keys in order, as MongoDB does", () => {

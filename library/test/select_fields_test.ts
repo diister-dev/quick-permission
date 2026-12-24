@@ -1,5 +1,10 @@
 import { test } from "node:test";
-import { fieldsProblem, fieldsWithin, selectFields, widen } from "../fields.ts";
+import {
+  fieldsProblem,
+  fieldsWithin,
+  selectFields,
+  widen,
+} from "../declare/fields.ts";
 import { assertEquals } from "./+assert.ts";
 
 test("selectFields passes a non-object source through", () => {

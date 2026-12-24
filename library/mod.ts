@@ -1,5 +1,5 @@
-export type { Condition, KeyOrder } from "./condition.ts";
-export { implies } from "./condition.ts";
+export type { Condition, KeyOrder } from "./condition/condition.ts";
+export { implies } from "./condition/condition.ts";
 export type {
   Boundary,
   BoundaryAnchor,
@@ -9,7 +9,7 @@ export type {
   Judged,
   RefusalCode,
   ReservedKeys,
-} from "./delegation.ts";
+} from "./engine/delegation.ts";
 export type {
   ConditionContext,
   Facts,
@@ -19,7 +19,7 @@ export type {
   PermissionErrorEvent,
   ProviderFetchEvent,
 } from "./engine/providers.ts";
-export { entity } from "./entity.ts";
+export { entity } from "./declare/entity.ts";
 export type {
   AnyEntity,
   ConditionSpec,
@@ -30,15 +30,15 @@ export type {
   Ownership,
   OwnershipSpec,
   RelationSpec,
-} from "./entity.ts";
-export type { FieldSelection } from "./fields.ts";
+} from "./declare/entity.ts";
+export type { FieldSelection } from "./declare/fields.ts";
 export type {
   Grant,
   GrantProvider,
   ProviderAccess,
   ProviderFetch,
   ProviderObject,
-} from "./grant.ts";
+} from "./declare/grant.ts";
 export {
   ALL,
   action,
@@ -47,7 +47,7 @@ export {
   globalPermissions,
   list,
   permissions,
-} from "./permissions.ts";
+} from "./declare/permissions.ts";
 export type {
   ActionOptions,
   AnyPermissionSet,
@@ -56,11 +56,11 @@ export type {
   KeyInfo,
   PermissionSet,
   Where,
-} from "./permissions.ts";
-export type { RefConvention } from "./refs.ts";
-export { typedRefs } from "./refs.ts";
-export { defineRule } from "./rule.ts";
-export type { CustomRule, RuleContext, RuleVerdict } from "./rule.ts";
+} from "./declare/permissions.ts";
+export type { RefConvention } from "./declare/refs.ts";
+export { typedRefs } from "./declare/refs.ts";
+export { defineRule } from "./declare/rule.ts";
+export type { CustomRule, RuleContext, RuleVerdict } from "./declare/rule.ts";
 export { memory } from "./storage/memory.ts";
 export type { MemoryQuery, Related } from "./storage/memory.ts";
 export { mongo } from "./storage/mongo.ts";

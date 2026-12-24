@@ -9,7 +9,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
-import { stagesOf } from "./+query.ts";
+import { filterOf, stagesOf } from "./+query.ts";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -376,7 +376,7 @@ test("relation: no relation used gives a plain filter and no stages", async () =
   assertEquals((await ctx.check("users.read", "user:lucas")).ok, true);
   const scope = await ctx.scope("users.list");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { role: "admin" } });
+  assertEquals(filterOf(scope.query), { role: "admin" });
 });
 
 test("relation: declared but referenced by no grant gives no stages", async () => {

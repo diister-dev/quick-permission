@@ -1,7 +1,7 @@
 import process from "node:process";
 import { test } from "node:test";
 import { type Db, Long, MongoClient, ObjectId } from "mongodb";
-import { holds } from "../condition.ts";
+import { holds } from "../condition/condition.ts";
 import {
   ALL,
   action,

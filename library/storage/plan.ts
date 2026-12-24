@@ -1,5 +1,4 @@
-import { deepEqual, isEmpty } from "../condition.ts";
-import type { Condition } from "../grant.ts";
+import { type Condition, deepEqual, isEmpty } from "../condition/condition.ts";
 
 export type RelationInfo = {
   readonly id: string;

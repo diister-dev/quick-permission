@@ -98,6 +98,14 @@ async function runPipeline(
   const docs = await collectionOf(client, collName)
     .aggregate<Row>(resolved)
     .toArray();
+  const stored = await collectionOf(client, collName).find().toArray();
+  for (const doc of docs) {
+    assertEquals(
+      doc,
+      stored.find((row) => row._id === doc._id),
+      "no joined row stays on a result",
+    );
+  }
   return docs.map((doc) => doc._id).sort();
 }
 

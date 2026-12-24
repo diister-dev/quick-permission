@@ -1,6 +1,6 @@
-import type { Condition } from "./condition.ts";
-import type { MaybePromise } from "./engine/loader.ts";
-import type { EntityModel, Subject } from "./engine/model.ts";
+import type { Condition } from "../condition/condition.ts";
+import type { MaybePromise } from "../engine/loader.ts";
+import type { EntityModel, Subject } from "../engine/model.ts";
 import type { FieldSelection } from "./fields.ts";
 
 export type { Condition, FieldSelection };

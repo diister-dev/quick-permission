@@ -274,6 +274,7 @@ test("workspace: a public link opens the documents it points to, in a check and 
           },
         },
       },
+      { $unset: ["_links_of_document"] },
     ],
   });
 

@@ -11,6 +11,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { unsealed } from "./+query.ts";
 
 type ErrorEvent = Parameters<NonNullable<Hooks["onError"]>>[0];
 type FetchEvent = Parameters<NonNullable<Hooks["onProviderFetch"]>>[0];
@@ -66,7 +67,7 @@ test("a match rule without condition keeps no row filter and its grant id", asyn
   });
   const scope = await ctx.scope("orgs.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {} });
+  assertEquals(unsealed(scope.query), { filter: {} });
   assertEquals(scope.grants, ["g1"]);
 });
 
@@ -97,7 +98,7 @@ test("a conditioned grant and an open grant aggregate the same way", async () =>
   });
   const scope = await ctx.scope("orgs.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {} });
+  assertEquals(unsealed(scope.query), { filter: {} });
   assertEquals(scope.grants, ["spec", "open"]);
 });
 
@@ -123,7 +124,7 @@ test("conditions: operator, mismatch and capability row filter", async () => {
   });
   const scope = await ctx.scope("orgs.read");
   assert(scope.ok);
-  assertEquals(scope.query, {
+  assertEquals(unsealed(scope.query), {
     filter: { tier: { $in: ["gold", "silver"] } },
   });
   assertEquals(scope.grants, ["op"]);

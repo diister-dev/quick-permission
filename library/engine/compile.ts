@@ -5,12 +5,12 @@ import {
   isCondition,
   isRecord,
   testProblem,
-} from "./condition.ts";
-import { shapeProblem } from "./condition-shape.ts";
-import type { Catalogue, EntityModel, KeyModel } from "./engine/model.ts";
-import { type FieldSelection, fieldsProblem } from "./fields.ts";
-import type { Grant } from "./grant.ts";
-import type { RefConvention } from "./refs.ts";
+} from "../condition/condition.ts";
+import { shapeProblem } from "../condition/shape.ts";
+import { type FieldSelection, fieldsProblem } from "../declare/fields.ts";
+import type { Grant } from "../declare/grant.ts";
+import type { RefConvention } from "../declare/refs.ts";
+import type { Catalogue, EntityModel, KeyModel } from "./model.ts";
 
 export const MAX_EXPANSION_DEPTH = 10;
 

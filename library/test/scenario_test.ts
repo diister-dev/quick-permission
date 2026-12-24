@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { compileCondition as compileSpec } from "../condition.ts";
+import { compileCondition as compileSpec } from "../condition/condition.ts";
 import {
   ALL,
   createSystem,
