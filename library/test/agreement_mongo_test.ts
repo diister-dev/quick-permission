@@ -212,9 +212,34 @@ const RULES = [
     when: "odd",
     check: (context) => context.subject.id !== "user:2",
   }),
+  defineRule({
+    name: "first-space",
+    when: "first",
+    check: ({ ids }) => ids[0] === SPACES[0],
+  }),
+  defineRule({
+    name: "hasty",
+    when: "hasty",
+    check: async (context) =>
+      !context.decidable || holds(small, await context.doc()),
+  }),
+  defineRule({
+    name: "by-id",
+    when: "byId",
+    check: ({ ids }) => !ids[1].endsWith("1"),
+  }),
 ];
-const LISTED = ["author", "reader", "same", "small", "odd"];
-const UNLISTED = ["guessed", "titled"];
+const LISTED = [
+  "author",
+  "reader",
+  "same",
+  "small",
+  "odd",
+  "first",
+  "lead",
+  "crew",
+];
+const UNLISTED = ["guessed", "titled", "hasty", "byId"];
 const DROPPED = ["seen", "writer", "watcher"];
 
 async function world(db: Db, random: Random) {
@@ -273,21 +298,37 @@ async function world(db: Db, random: Random) {
       author: { owner: "authorId" },
       reader: { member: "readers" },
       same: { self: true },
+      lead: { owner: "teams.lead" },
+      crew: { member: "teams.members" },
       guessed: { test: (row) => row.size === 1, whenUnknown: "allow" },
       seen: { test: (row) => row.size === 1 },
       writer: { owner: (row) => String([row.authorId].flat()[0]) },
       watcher: { member: (row) => [row.readers].flat().map(String) },
     },
   });
-  const forbid = random.some(
-    ["author", "reader", "same", "guessed", "seen", "writer"] as const,
-    2,
-  );
+  const forbidden = () =>
+    random.some(
+      [
+        "author",
+        "reader",
+        "same",
+        "lead",
+        "crew",
+        "guessed",
+        "seen",
+        "writer",
+      ] as const,
+      2,
+    );
   const docs = permissions(doc, "docs", {
-    read: action({ fields: "doc", rules: RULES }),
+    read: action({
+      fields: "doc",
+      forbid: random.chance(0.6) ? [] : forbidden(),
+      rules: RULES,
+    }),
     list: list("read"),
     remove: action({
-      forbid: random.chance(0.6) ? ["reader"] : forbid,
+      forbid: random.chance(0.6) ? ["reader"] : forbidden(),
       rules: RULES,
     }),
     every: bundle(["list", "remove"]),

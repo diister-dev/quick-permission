@@ -403,7 +403,9 @@ excludes with `forbid`.
 | `{ owner: (doc) => id }`, `{ member: (doc) => ids }` | same, computed | none |
 | `{ test: (doc, context) => boolean, whenUnknown }` | the function returns `true` | none |
 
-A condition without a field cannot become a row filter. On a question with no
+A field may be a dotted path (`"meta.by"`); a check runs the row filter of the
+table on the document, so both read it as MongoDB does. A condition without a
+field cannot become a row filter. On a question with no
 concrete document, a grant that needs it is refused, unless the condition is a
 `test` with `whenUnknown: "allow"`: then the grant passes and the answer stays
 partial (`reach` answers `some`), and `scope` refuses the key, since no query
@@ -457,7 +459,9 @@ Each key is `<prefix>.<name>`. Without a prefix, the names are the full keys.
 
 `list(read, options)` declares a list key. It includes the action `read`, so a
 list grant also grants `read` on each row, and `scope` takes the fields of
-each row from `read`. `options.includes` adds more keys.
+each row from `read`. The `forbid` and the `rules` of `read` hold for the list
+too, so its query leaves out the rows `read` refuses. `options.includes` adds
+more keys.
 
 `bundle(includes, options)` declares a key that grants the keys it includes.
 A grant on a bundle becomes one grant per included key, with the same target
@@ -1088,7 +1092,11 @@ and rejects when it is not concrete) and `parent(name)` (the same for a
 parent). A rule that throws rejects the grant it ran for, and reaches
 `onError`.
 
-A rule without `perDocument` runs for every question, `decidable` or not. A
+A rule without `perDocument` runs for every question, `decidable` or not. If it
+passes a question without a concrete document after it read `decidable`, the
+wildcard among `ids`, or a `doc()` that is not there, its answer is a guess:
+`scope` refuses the key, as for a per-document rule without `rows`. Reading the
+id of a parent that was named is no guess. A
 per-document rule runs only on a concrete document. On a list, its `rows`
 condition joins the grant's row filter. Without `rows`, the library cannot
 build an exact list, so `scope` refuses the key instead of returning rows it
@@ -1290,6 +1298,12 @@ Behaviours that are deliberate, and worth knowing before relying on them.
 - **With `stages`, `filter` is only a first cut.** When a plan goes through a
   relation, the last `$match` of `stages` is what makes the list exact. Running
   `filter` alone would show too much.
+- **A list reads the collection, a check reads `load`.** When `load` hides a
+  stored row (a soft-deleted one, another tenant's), `scope.query` cannot know
+  it: put the same condition (`{ deletedAt: null }`) in your own query, beside
+  the parent link. The same goes for a stored id that no check accepts: one
+  that is not a string, or that ends with `*`. `project` drops an unusable id,
+  but not a row `load` would have hidden: it decides on the row it is given.
 - **A check trusts the rows a relation's `load` returns.** The relation's
   `only` is applied by the storage adapters, so `load` must return only the
   rows `only` describes.

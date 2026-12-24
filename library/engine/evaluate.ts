@@ -16,6 +16,7 @@ import {
   isUnrestricted,
   type Through,
 } from "../storage/plan.ts";
+import type { RefConvention } from "../refs.ts";
 import type { Loader } from "./loader.ts";
 import type {
   EntityModel,
@@ -79,6 +80,27 @@ function refused(verdict: RuleVerdict, name: string): string | null {
 function satisfies(doc: unknown, condition: Condition): boolean {
   if (isEmpty(condition)) return true;
   return doc !== null && doc !== undefined && holds(condition, doc);
+}
+
+// A wildcard among the ids of a rule: an answer that read it is a guess, and
+// may differ once the document is known.
+function watched(
+  ids: readonly string[],
+  refs: RefConvention,
+  onRead: () => void,
+): readonly string[] {
+  const copy = [...ids];
+  for (const [index, id] of ids.entries()) {
+    if (!refs.isWildcard(id)) continue;
+    Object.defineProperty(copy, index, {
+      enumerable: true,
+      get() {
+        onRead();
+        return id;
+      },
+    });
+  }
+  return copy;
 }
 
 const LONGEST_PATTERN = 8000;
@@ -256,12 +278,21 @@ export function createEvaluator(
     }
 
     if (model.rules.length > 0) {
+      let guessed = false;
+      const guess = (): void => {
+        guessed = true;
+      };
       const ruleContext: RuleContext = {
         ...context,
+        ids: concrete ? ids : watched(ids, refs, guess),
         key: model.key,
-        decidable: concrete,
+        get decidable() {
+          if (!concrete) guess();
+          return concrete;
+        },
         doc: () => {
           if (subject === null || !decidable(subject)) {
+            guess();
             return Promise.reject(
               new Error(`"${model.key}" has no document to read here`),
             );
@@ -271,6 +302,7 @@ export function createEvaluator(
         parent: (name) => {
           const step = model.path.find((candidate) => candidate.name === name);
           if (!step || !decidable(step)) {
+            guess();
             return Promise.reject(
               new Error(`"${model.key}" has no "${name}" to read here`),
             );
@@ -299,8 +331,10 @@ export function createEvaluator(
           }
           continue;
         }
+        guessed = false;
         const reason = refused(await rule.check(ruleContext), rule.name);
         if (reason !== null) return deny(reason);
+        if (guessed) unlistable ??= `rule "${rule.name}"`;
       }
     }
 

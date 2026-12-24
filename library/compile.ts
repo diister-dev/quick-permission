@@ -119,9 +119,24 @@ function resolve(sets: readonly KeySet[]): Map<string, KeyModel> {
       const sibling = `${model.prefix}.${include}`;
       return catalogue.has(sibling) ? sibling : include;
     });
-    catalogue.set(key, { ...model, includes });
+    catalogue.set(key, { ...model, ...asRead(model, catalogue), includes });
   }
   return catalogue;
+}
+
+// A row is shown when its list and its read action both allow it: the list
+// takes the restrictions of the action, so that its query leaves the row out.
+function asRead(
+  model: KeyModel,
+  catalogue: Catalogue,
+): Partial<Pick<KeyModel, "forbid" | "rules" | "conditions">> {
+  const read = model.read === undefined ? undefined : catalogue.get(model.read);
+  if (read === undefined || read.on !== model.on) return {};
+  return {
+    forbid: [...new Set([...model.forbid, ...read.forbid])],
+    rules: [...new Set([...model.rules, ...read.rules])],
+    conditions: new Set([...model.conditions, ...read.conditions]),
+  };
 }
 
 function validate(catalogue: Catalogue): void {

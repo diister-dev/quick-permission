@@ -13,6 +13,7 @@ import {
   memory,
   permissions,
   type RefConvention,
+  type RuleContext,
   typedRefs,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
@@ -348,6 +349,143 @@ test("reach: a grant that covers every row is enough, whatever stands beside it"
     pages.grant("read", { on: ALL }),
   );
   assertEquals(await parent.reach("pages.read"), "all");
+});
+
+test("condition: an owner or a member under a dotted name is read alike by a check and a list", async () => {
+  type Memo = {
+    readonly _id: string;
+    readonly meta?: { readonly by?: string; readonly team?: readonly string[] };
+    readonly "meta.by": string;
+    readonly "meta.team": readonly string[];
+  };
+  const rows = [
+    { _id: "memo:mine", meta: { by: "account:ada", team: ["account:ada"] } },
+    { _id: "memo:other", meta: { by: "account:bob", team: ["account:bob"] } },
+    { _id: "memo:none" },
+  ] as unknown as readonly Memo[];
+  const memo = entity("memo", {
+    load: (id): Memo | undefined => rows.find((row) => row._id === id),
+    conditions: {
+      owned: { owner: "meta.by" },
+      shared: { member: "meta.team" },
+    },
+  });
+  for (const name of ["owned", "shared"] as const) {
+    const memos = permissions(memo, "memos", {
+      read: action(),
+      remove: action({ forbid: [name] }),
+    });
+    const ctx = createSystem({
+      permissions: [memos],
+      providers: [
+        () => [
+          memos.grant("read", { on: ALL, when: [name] }),
+          memos.grant("remove", { on: ALL }),
+        ],
+      ],
+    }).context({ subject: { id: "account:ada" } });
+    const mine = { "memos.read": true, "memos.remove": false } as const;
+    for (const key of ["memos.read", "memos.remove"] as const) {
+      const scope = await ctx.scope(key);
+      assert(scope.ok);
+      const listed = memory().compile(scope.plan);
+      for (const row of rows) {
+        const accepted = (await ctx.check(key, row._id)).ok;
+        assertEquals(accepted, (row._id === "memo:mine") === mine[key]);
+        assertEquals(listed(row), accepted, `${name} ${key} ${row._id}`);
+      }
+    }
+  }
+});
+
+test("list: what its read action forbids or rules out is left out of the query", async () => {
+  type Memo = {
+    readonly _id: string;
+    readonly by: string;
+    readonly size: number;
+  };
+  const rows: readonly Memo[] = [
+    { _id: "memo:mine", by: "account:ada", size: 1 },
+    { _id: "memo:small", by: "account:bob", size: 1 },
+    { _id: "memo:large", by: "account:bob", size: 9 },
+  ];
+  const memo = entity("memo", {
+    load: (id): Memo | undefined => rows.find((row) => row._id === id),
+    conditions: { owned: { owner: "by" } },
+  });
+  const small = defineRule({
+    name: "small",
+    perDocument: true,
+    check: async (context) => ((await context.doc()) as Memo).size < 5,
+    rows: () => ({ size: { $lt: 5 } }),
+  });
+  const memos = permissions(memo, "memos", {
+    read: action({ forbid: ["owned"], rules: [small] }),
+    list: list("read"),
+  });
+  const ctx = createSystem({
+    permissions: [memos],
+    providers: [() => [memos.grant("list", { on: ALL })]],
+  }).context({ subject: { id: "account:ada" } });
+  const scope = await ctx.scope("memos.list");
+  assert(scope.ok);
+  const listed = memory().compile(scope.plan);
+  for (const row of rows) {
+    const expected = row._id === "memo:small";
+    assertEquals(listed(row), expected, row._id);
+    assertEquals((await scope.project(row)) !== null, expected, row._id);
+    assertEquals((await ctx.check("memos.list", row._id)).ok, expected);
+  }
+});
+
+test("rule: one that looks at the document's id is refused in a list, whatever it answers there", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const space = entity("space", {});
+  const page = space.child("page", { load: (_space, id) => ({ _id: id }) });
+  const answers = {
+    decidable: (context: RuleContext) => !context.decidable,
+    ids: (context: RuleContext) => context.ids.at(-1) !== "memo:x",
+    doc: async (context: RuleContext) => {
+      try {
+        await context.doc();
+        return false;
+      } catch {
+        return true;
+      }
+    },
+  };
+  for (const [name, check] of Object.entries(answers)) {
+    const memos = permissions(memo, "memos", {
+      read: action({ rules: [defineRule({ name, check })] }),
+    });
+    const ctx = createSystem({
+      permissions: [memos],
+      providers: [() => [memos.grant("read", { on: ALL })]],
+    }).context({ subject: { id: "account:ada" } });
+    assertEquals((await ctx.check("memos.read", "memo:x")).ok, false, name);
+    assertEquals(await ctx.could("memos.read"), true, name);
+    assertEquals(await ctx.reach("memos.read"), "some", name);
+    assertEquals(await ctx.scope("memos.read"), {
+      ok: false,
+      reasons: [
+        `rule "${name}" of "memos.read" decides per document and declares no rows`,
+      ],
+    });
+  }
+
+  const parentOnly = defineRule({
+    name: "parent-only",
+    check: ({ ids }) => ids[0] === "space:1",
+  });
+  const pagesOf = permissions(page, "pages", {
+    read: action({ rules: [parentOnly] }),
+  });
+  const ctx = createSystem({
+    permissions: [pagesOf],
+    providers: [() => [pagesOf.grant("read", { on: ALL })]],
+  }).context({ subject: { id: "account:ada" } });
+  assertEquals((await ctx.scope("pages.read", "space:1")).ok, true);
+  assertEquals((await ctx.scope("pages.read", "space:2")).ok, false);
 });
 
 test("reach: an empty condition restricts no row", async () => {
