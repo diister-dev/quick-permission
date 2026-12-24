@@ -1,5 +1,5 @@
 import { test } from "node:test";
-import { ALL, createSystem } from "../mod.ts";
+import { ALL, createSystem, type MongoStage } from "../mod.ts";
 import { assertEquals } from "./+assert.ts";
 import { createFixture, type UserDoc } from "./+fixture.ts";
 
@@ -72,6 +72,19 @@ test("types: keys, targets, lists, documents and grants are checked by the compi
       expectType<Equal<typeof row, Partial<UserDoc> | null>>();
       // @ts-expect-error a user scope projects users
       await scope.project({ _id: "x", authorId: "y", readers: [] });
+    }
+
+    if (scope.ok) {
+      const { query } = scope;
+      const countDocuments = (_filter: Record<string, unknown>) => 0;
+      // @ts-expect-error a query with a relation has no filter to count with
+      countDocuments(query.filter);
+      // @ts-expect-error a query with a relation has no filter to spread
+      countDocuments({ tenant: "t1", ...query.filter });
+      // @ts-expect-error a query without a relation has no stages
+      query.stages;
+      if ("filter" in query) countDocuments(query.filter);
+      else expectType<Equal<typeof query.stages, readonly MongoStage[]>>();
     }
 
     users.grant("read", { on: "user:1", where: { tenant: "t1" } });

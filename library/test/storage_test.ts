@@ -14,6 +14,7 @@ import {
   type RelationInfo,
 } from "../storage/plan.ts";
 import { assertEquals, assertThrows } from "./+assert.ts";
+import { filterOf, stagesOf } from "./+query.ts";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -142,7 +143,7 @@ function runStage(rows: readonly Row[], stage: MongoStage): readonly Row[] {
 
 function idsThroughMongo(query: MongoQuery): string[] {
   const rows =
-    query.stages === null
+    "filter" in query
       ? documents.filter(compileSpec(query.filter))
       : query.stages.reduce(runStage, documents as readonly Row[]);
   return rows.map((row) => String(row._id));
@@ -166,7 +167,7 @@ test("storage: an unrestricted alternative opens the whole collection", () => {
   const plan = planOf([{ where: { status: "draft" } }, {}]);
   assertEquals(plan, EVERYTHING);
   const query = assertSameRows(plan, ["d1", "d2", "d3", "d4", "d5"]);
-  assertEquals(query, { filter: {}, stages: null });
+  assertEquals(query, { filter: {} });
 });
 
 test("storage: conditions on the entity become one filter, no pipeline", () => {
@@ -174,7 +175,7 @@ test("storage: conditions on the entity become one filter, no pipeline", () => {
     "d1",
     "d5",
   ]);
-  assertEquals(one, { filter: { status: "draft" }, stages: null });
+  assertEquals(one, { filter: { status: "draft" } });
 
   const two = assertSameRows(
     planOf([
@@ -184,8 +185,7 @@ test("storage: conditions on the entity become one filter, no pipeline", () => {
     ]),
     ["d1", "d3", "d5"],
   );
-  assertEquals(two.stages, null);
-  assertEquals(two.filter, {
+  assertEquals(filterOf(two), {
     $or: [{ status: "draft" }, { folder: "f2", status: { $ne: "archived" } }],
   });
 });
@@ -197,8 +197,8 @@ test("storage: a relation is joined once and its static part is always applied",
     ]),
     ["d3"],
   );
-  assertEquals(query.filter, {});
-  assertEquals(query.stages, [
+  assertEquals(stagesOf(query), [
+    { $match: {} },
     {
       $lookup: {
         from: "links",
@@ -228,10 +228,9 @@ test("storage: each alternative keeps its own conditions together", () => {
     },
   ]);
   const query = assertSameRows(plan, ["d1", "d4"]);
-  assertEquals(query.filter, {
-    $or: [{ status: "draft" }, { status: "archived" }],
+  assertEquals(stagesOf(query)[0], {
+    $match: { $or: [{ status: "draft" }, { status: "archived" }] },
   });
-  assertEquals(query.stages?.[0], { $match: query.filter });
 
   assertSameRows(
     planOf([
@@ -244,7 +243,7 @@ test("storage: each alternative keeps its own conditions together", () => {
   );
 });
 
-test("storage: an alternative without a condition on the entity lifts the first filter", () => {
+test("storage: an alternative without a condition on the entity empties the first $match", () => {
   const query = assertSameRows(
     planOf([
       { where: { status: "draft" } },
@@ -252,8 +251,8 @@ test("storage: an alternative without a condition on the entity lifts the first 
     ]),
     ["d1", "d3", "d5"],
   );
-  assertEquals(query.filter, {});
-  assertEquals(query.stages?.length, 2);
+  assertEquals(stagesOf(query)[0], { $match: {} });
+  assertEquals(stagesOf(query).length, 3);
 });
 
 test("storage: a relation reached through another is joined after it", () => {
@@ -262,10 +261,10 @@ test("storage: a relation reached through another is joined after it", () => {
   ]);
   const query = assertSameRows(plan, ["d1", "d2", "d4"]);
   assertEquals(
-    query.stages?.map((stage) =>
+    stagesOf(query).map((stage) =>
       "$lookup" in stage ? (stage.$lookup as { as: string }).as : "$match",
     ),
-    ["_owner", "_ownerTeam", "$match"],
+    ["$match", "_owner", "_ownerTeam", "$match"],
   );
 });
 
@@ -293,7 +292,7 @@ test("storage: a condition cannot replace the fixed part of a relation", () => {
     { through: [{ relation: shares, where: { kind: "comment" } }] },
   ]);
   const query = assertSameRows(plan, []);
-  assertEquals(query.stages?.at(-1), {
+  assertEquals(stagesOf(query).at(-1), {
     $match: {
       _shares: {
         $elemMatch: { $and: [{ kind: "share" }, { kind: "comment" }] },

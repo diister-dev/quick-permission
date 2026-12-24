@@ -20,7 +20,6 @@ export type ActionOptions<TMeta = unknown> = {
   readonly fields?: "doc" | "input";
   readonly input?: boolean;
   readonly forbid?: readonly string[];
-  readonly targetConstraint?: boolean;
   readonly rules?: readonly CustomRule[];
   readonly meta?: TMeta;
 };
@@ -83,7 +82,10 @@ export function list<const O extends BundleOptions = Record<never, never>>(
   };
 }
 
-type DropLast<T extends Path> = T extends readonly [...infer Head, unknown]
+export type DropLast<T extends Path> = T extends readonly [
+  ...infer Head,
+  unknown,
+]
   ? Head extends Path
     ? Head
     : readonly []
@@ -253,8 +255,7 @@ function buildKey(
     fields,
     input: action?.input === true,
     forbid,
-    targetConstraint: action?.targetConstraint !== false,
-    rules,
+    rules: rules.map((rule) => ({ rule, key })),
     parents,
     conditions,
     expand: def.kind === "action" ? undefined : def.options.expand,

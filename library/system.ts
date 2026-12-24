@@ -21,7 +21,7 @@ import type { EntityModel, KeyModel, Scope, Subject } from "./engine/model.ts";
 import { createProviders, type Hooks } from "./engine/providers.ts";
 import type { Path } from "./entity.ts";
 import type { Grant, GrantProvider } from "./grant.ts";
-import type { AnyPermissionSet, KeyInfo } from "./permissions.ts";
+import type { AnyPermissionSet, DropLast, KeyInfo } from "./permissions.ts";
 import { type RefConvention, typedRefs } from "./refs.ts";
 import { type MongoQuery, mongo } from "./storage/mongo.ts";
 import { type Plan, planOf, type StorageAdapter } from "./storage/plan.ts";
@@ -42,18 +42,11 @@ export type TypesOf<Sets extends readonly AnyPermissionSet[]> =
 // deno-lint-ignore no-explicit-any -- each helper reads one slot of the key description
 type AnyKeyInfo = KeyInfo<any, any, any, any>;
 
-type PathOfKey<T, K extends keyof T> =
-  T[K] extends KeyInfo<
-    infer P,
-    // deno-lint-ignore no-explicit-any -- only the path is read here
-    any,
-    // deno-lint-ignore no-explicit-any -- only the path is read here
-    any,
-    // deno-lint-ignore no-explicit-any -- only the path is read here
-    any
-  >
-    ? P
-    : never;
+type PathOfKey<T, K extends keyof T> = T[K] extends {
+  readonly path: infer P extends Path;
+}
+  ? P
+  : never;
 
 type DocOfKey<T, K extends keyof T> = T[K] extends AnyKeyInfo
   ? T[K]["doc"]
@@ -67,10 +60,6 @@ type ScopableKeys<T> = {
     : never;
 }[keyof T] &
   string;
-
-type DropLast<T extends Path> = T extends readonly [...infer Head, unknown]
-  ? Head
-  : readonly [];
 
 export type CheckOptions = {
   readonly input?: unknown;
@@ -356,7 +345,10 @@ export function createSystem<
 
       const fits = (model: KeyModel, ids: readonly unknown[]): boolean =>
         ids.every((id, index) =>
-          index < model.path.length ? typeof id === "string" : id === undefined,
+          index < model.path.length
+            ? typeof id === "string" &&
+              (refs.isWildcard(id) || !refs.isWildcard(ids[index - 1]))
+            : id === undefined,
         );
 
       const padded = (model: KeyModel, ids: readonly unknown[]): string[] =>
@@ -412,12 +404,7 @@ export function createSystem<
           const requested = padded(model, ids);
           const decision = await decide(model, requested);
           if (!decision.ok) return "none";
-          if (requested.every(isConcrete)) return "all";
-          return decision.open &&
-            !decision.undecided &&
-            decision.unlistable === undefined
-            ? "all"
-            : "some";
+          return decision.open || requested.every(isConcrete) ? "all" : "some";
         },
 
         async scope(key, ...parents) {
@@ -438,13 +425,22 @@ export function createSystem<
               ],
             };
           }
-          const decision = await decide(model, [...parentIds, owner.wildcard]);
+          const rows = [...parentIds, owner.wildcard];
+          const decision = await decide(model, rows);
           if (!decision.ok) return decision;
+          const read =
+            model.read === undefined ? undefined : modelOf(model.read);
+          if (decision.lostOnRead !== null && read !== undefined) {
+            const readable = await decide(read, rows);
+            if (!readable.ok || !readable.open) {
+              return { ok: false, reasons: [decision.lostOnRead] };
+            }
+          }
           if (decision.unlistable !== undefined) {
             return {
               ok: false,
               reasons: [
-                `rule "${decision.unlistable}" of "${key}" decides per document and declares no rows`,
+                `${decision.unlistable} of "${key}" decides per document and declares no rows`,
               ],
             };
           }
@@ -455,8 +451,6 @@ export function createSystem<
             };
           }
           const plan = planOf(decision.alternatives);
-          const read =
-            model.read === undefined ? undefined : modelOf(model.read);
 
           const project = async (
             doc: unknown,
@@ -494,12 +488,8 @@ export function createSystem<
 
         async ask(key, target, perCall) {
           const model = catalogue.get(key);
-          if (!model) return false;
           const ids = idsOf(target);
-          if (
-            ids.length !== model.path.length ||
-            !ids.every((id): id is string => typeof id === "string")
-          ) {
+          if (ids.length !== model?.path.length || !ids.every(isConcrete)) {
             return false;
           }
           return (await decide(model, ids, perCall)).ok;

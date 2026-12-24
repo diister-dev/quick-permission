@@ -2,6 +2,7 @@ import type { Compiled, Expanded, ValidGrant } from "../compile.ts";
 import {
   allOf,
   type Condition,
+  describeError,
   holds,
   isCondition,
   isEmpty,
@@ -10,7 +11,12 @@ import {
 import { shapeProblem } from "../condition-shape.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
-import type { Alternative, Through } from "../storage/plan.ts";
+import {
+  type Alternative,
+  isUnrestricted,
+  type Through,
+} from "../storage/plan.ts";
+import type { RefConvention } from "../refs.ts";
 import type { Loader } from "./loader.ts";
 import type {
   EntityModel,
@@ -21,7 +27,6 @@ import type {
 } from "./model.ts";
 import {
   callHook,
-  describeError,
   type Hooks,
   type ProviderCache,
   type Providers,
@@ -39,9 +44,9 @@ export type Decision =
       readonly ok: true;
       readonly grants: readonly string[];
       readonly alternatives: readonly Alternative[];
-      readonly undecided: boolean;
       readonly open: boolean;
       readonly unlistable: string | undefined;
+      readonly lostOnRead: string | null;
       readonly doc?: unknown;
       readonly input?: unknown;
     };
@@ -56,7 +61,6 @@ type Shown = { readonly source: unknown; readonly fields: Visible };
 type Granted = {
   readonly ok: true;
   readonly alternative: Alternative;
-  readonly undecided: boolean;
   readonly open: boolean;
   readonly unlistable: string | undefined;
   readonly unfiltered: string | undefined;
@@ -77,6 +81,27 @@ function refused(verdict: RuleVerdict, name: string): string | null {
 function satisfies(doc: unknown, condition: Condition): boolean {
   if (isEmpty(condition)) return true;
   return doc !== null && doc !== undefined && holds(condition, doc);
+}
+
+// A wildcard among the ids of a rule: an answer that read it is a guess, and
+// may differ once the document is known.
+function watched(
+  ids: readonly string[],
+  refs: RefConvention,
+  onRead: () => void,
+): readonly string[] {
+  const copy = [...ids];
+  for (const [index, id] of ids.entries()) {
+    if (!refs.isWildcard(id)) continue;
+    Object.defineProperty(copy, index, {
+      enumerable: true,
+      get() {
+        onRead();
+        return id;
+      },
+    });
+  }
+  return copy;
 }
 
 const LONGEST_PATTERN = 8000;
@@ -161,7 +186,7 @@ export function createEvaluator(
         }
       }
 
-      if (model.targetConstraint && !known) {
+      if (!known) {
         const pinned = grant.on[subject.depth];
         if (pinned !== undefined && !refs.isWildcard(pinned)) {
           parts.push({ [subject.idField]: pinned });
@@ -205,7 +230,7 @@ export function createEvaluator(
         } else if (named.rows !== undefined) {
           parts.push(named.rows(facts.subject.id));
         } else if (named.whenUnknown === "allow") {
-          undecided = true;
+          unlistable ??= `condition "${name}"`;
         } else {
           return deny(`condition "${name}" cannot be decided without a target`);
         }
@@ -224,10 +249,10 @@ export function createEvaluator(
           if (named.holds(doc, context)) {
             return deny(`forbidden when "${name}" holds`);
           }
-        } else if (named.field !== undefined) {
-          parts.push({ [named.field]: { $ne: facts.subject.id } });
+        } else if (named.rows !== undefined) {
+          parts.push({ $nor: [named.rows(facts.subject.id)] });
         } else {
-          undecided = true;
+          unlistable ??= `condition "${name}"`;
         }
       }
     }
@@ -254,12 +279,23 @@ export function createEvaluator(
     }
 
     if (model.rules.length > 0) {
-      const ruleContext: RuleContext = {
+      let guessed = false;
+      const guess = (): void => {
+        guessed = true;
+      };
+      const seen = concrete ? ids : watched(ids, refs, guess);
+      const contextOf = (key: string): RuleContext => ({
         ...context,
-        key: model.key,
-        decidable: concrete,
+        ...(key !== model.key && { grant: { ...grant.source, key } }),
+        ids: seen,
+        key,
+        get decidable() {
+          if (!concrete) guess();
+          return concrete;
+        },
         doc: () => {
           if (subject === null || !decidable(subject)) {
+            guess();
             return Promise.reject(
               new Error(`"${model.key}" has no document to read here`),
             );
@@ -269,21 +305,23 @@ export function createEvaluator(
         parent: (name) => {
           const step = model.path.find((candidate) => candidate.name === name);
           if (!step || !decidable(step)) {
+            guess();
             return Promise.reject(
               new Error(`"${model.key}" has no "${name}" to read here`),
             );
           }
           return docOf(step);
         },
-      };
-      for (const rule of model.rules) {
+      });
+      for (const { rule, key } of model.rules) {
         if (rule.when !== undefined && !grant.when.includes(rule.when)) {
           continue;
         }
+        const ruleContext = contextOf(key);
         if (rule.perDocument && !concrete) {
           const rows = rule.rows?.(ruleContext);
           if (rows === undefined) {
-            unlistable ??= rule.name;
+            unlistable ??= `rule "${rule.name}"`;
           } else if (rows !== null) {
             if (!isCondition(rows) || typeof rows.then === "function") {
               throw new Error(
@@ -297,22 +335,30 @@ export function createEvaluator(
           }
           continue;
         }
-        const reason = refused(await rule.check(ruleContext), rule.name);
-        if (reason !== null) return deny(reason);
+        guessed = false;
+        let reason: string | null = null;
+        try {
+          reason = refused(await rule.check(ruleContext), rule.name);
+        } catch (error) {
+          if (!guessed) throw error;
+        }
+        if (guessed) unlistable ??= `rule "${rule.name}"`;
+        else if (reason !== null) return deny(reason);
       }
     }
 
+    const alternative: Alternative = {
+      ...(parts.length > 0 && { where: allOf(parts) }),
+      ...(through.length > 0 && { through }),
+    };
     return {
       ok: true,
-      alternative: {
-        ...(parts.length > 0 && { where: allOf(parts) }),
-        ...(through.length > 0 && { through }),
-      },
-      undecided,
+      alternative,
       open:
+        !undecided &&
+        unlistable === undefined &&
         unfiltered === undefined &&
-        parts.length === 0 &&
-        through.length === 0 &&
+        isUnrestricted(alternative) &&
         ids.every(
           (id, index) =>
             index === subject?.depth || refs.covers(grant.on[index], id),
@@ -384,9 +430,9 @@ export function createEvaluator(
     const reasons: string[] = [];
     const grants: string[] = [];
     const alternatives: Alternative[] = [];
-    let undecided = false;
     let open = false;
     let unlistable: string | undefined;
+    let lostOnRead: string | null = null;
     let doc: Shown | undefined;
     let input: Shown | undefined;
     let granted = false;
@@ -424,9 +470,9 @@ export function createEvaluator(
       }
       if (grant.id !== undefined) grants.push(grant.id);
       alternatives.push(verdict.alternative);
-      undecided ||= verdict.undecided;
       open ||= verdict.open;
       unlistable ??= verdict.unlistable;
+      if (capability) lostOnRead ??= compiled.lostOnRead(grant);
       if (verdict.doc) doc = widened(doc, verdict.doc);
       if (verdict.input) input = widened(input, verdict.input);
     }
@@ -444,9 +490,9 @@ export function createEvaluator(
       ok: true,
       grants,
       alternatives,
-      undecided,
       open,
-      unlistable,
+      unlistable: open ? undefined : unlistable,
+      lostOnRead,
       ...(doc && { doc: shown(doc) }),
       ...(input && { input: shown(input) }),
     };

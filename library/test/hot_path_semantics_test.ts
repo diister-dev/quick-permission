@@ -66,7 +66,7 @@ test("a match rule without condition keeps no row filter and its grant id", asyn
   });
   const scope = await ctx.scope("orgs.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {}, stages: null });
+  assertEquals(scope.query, { filter: {} });
   assertEquals(scope.grants, ["g1"]);
 });
 
@@ -97,7 +97,7 @@ test("a conditioned grant and an open grant aggregate the same way", async () =>
   });
   const scope = await ctx.scope("orgs.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {}, stages: null });
+  assertEquals(scope.query, { filter: {} });
   assertEquals(scope.grants, ["spec", "open"]);
 });
 
@@ -125,7 +125,6 @@ test("conditions: operator, mismatch and capability row filter", async () => {
   assert(scope.ok);
   assertEquals(scope.query, {
     filter: { tier: { $in: ["gold", "silver"] } },
-    stages: null,
   });
   assertEquals(scope.grants, ["op"]);
 });

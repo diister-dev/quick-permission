@@ -13,9 +13,11 @@ import {
   memory,
   permissions,
   type RefConvention,
+  type RuleContext,
   typedRefs,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { filterOf } from "./+query.ts";
 
 type Workspace = { _id: string; archived: boolean };
 type Page = {
@@ -136,7 +138,7 @@ test("scope: a grant no list can filter is dropped and reported, the others stay
   const all = contextOf(notes.grant("list", { id: "all", on: ALL }));
   const every = await all.scope("notes.list");
   assert(every.ok);
-  assertEquals(every.query, { filter: {}, stages: null });
+  assertEquals(every.query, { filter: {} });
   assertEquals(every.grants, ["all"]);
   assertEquals(await all.reach("notes.list"), "all");
   assertEquals(rejected, ["partial"]);
@@ -144,8 +146,89 @@ test("scope: a grant no list can filter is dropped and reported, the others stay
   const pinned = contextOf(notes.grant("list", { id: "one", on: "note:b" }));
   const one = await pinned.scope("notes.list");
   assert(one.ok);
-  assertEquals(one.query.filter, { _id: "note:b" });
+  assertEquals(filterOf(one.query), { _id: "note:b" });
   assertEquals(await pinned.reach("notes.list"), "some");
+});
+
+test("scope: what only a document decides is refused, never listed", async () => {
+  type Note = { _id: string; hidden: boolean };
+  const rows: Note[] = [
+    { _id: "note:1", hidden: false },
+    { _id: "note:2", hidden: true },
+  ];
+  const note = entity("note", {
+    load: (id) => rows.find((row) => row._id === id),
+    conditions: {
+      visible: { test: (doc) => !doc.hidden, whenUnknown: "allow" },
+      hidden: { test: (doc) => doc.hidden },
+    },
+  });
+  const notes = permissions(note, "notes", {
+    read: action(),
+    remove: action({ forbid: ["hidden"] }),
+  });
+  const ctx = createSystem({
+    permissions: [notes],
+    providers: [
+      () => [
+        notes.grant("read", { on: ALL, when: ["visible"] }),
+        notes.grant("remove", { on: ALL }),
+      ],
+    ],
+  }).context({ subject: { id: "account:ada" } });
+  for (const [key, name] of [
+    ["notes.read", "visible"],
+    ["notes.remove", "hidden"],
+  ] as const) {
+    assertEquals((await ctx.check(key, "note:1")).ok, true);
+    assertEquals((await ctx.check(key, "note:2")).ok, false);
+    assertEquals(await ctx.reach(key), "some");
+    assertEquals(await ctx.scope(key), {
+      ok: false,
+      reasons: [
+        `condition "${name}" of "${key}" decides per document and declares no rows`,
+      ],
+    });
+  }
+});
+
+test("scope: forbidding an owner or a member hides exactly the rows a check refuses", async () => {
+  type Note = { _id: string; person?: unknown };
+  const rows: Note[] = [
+    { _id: "note:one", person: "account:ada" },
+    { _id: "note:list", person: ["account:bob", "account:ada"] },
+    { _id: "note:other", person: ["account:bob"] },
+    { _id: "note:none" },
+  ];
+  const note = entity("note", {
+    load: (id): Note | undefined => rows.find((row) => row._id === id),
+    conditions: { owned: { owner: "person" }, shared: { member: "person" } },
+  });
+  const expected = {
+    owned: ["note:list", "note:other", "note:none"],
+    shared: ["note:one", "note:other", "note:none"],
+  };
+  for (const name of ["owned", "shared"] as const) {
+    const notes = permissions(note, "notes", {
+      remove: action({ forbid: [name] }),
+    });
+    const ctx = createSystem({
+      permissions: [notes],
+      providers: [() => [notes.grant("remove", { on: ALL })]],
+      storage: memory(),
+    }).context({ subject: { id: "account:ada" } });
+    const checked: string[] = [];
+    for (const { _id } of rows) {
+      if ((await ctx.check("notes.remove", _id)).ok) checked.push(_id);
+    }
+    assertEquals(checked, expected[name]);
+    const scope = await ctx.scope("notes.remove");
+    assert(scope.ok);
+    assertEquals(
+      rows.filter((row) => scope.query(row)).map((row) => row._id),
+      checked,
+    );
+  }
 });
 
 test("scope: rows that are no condition cost their grant, not the list", async () => {
@@ -184,7 +267,7 @@ test("scope: rows that are no condition cost their grant, not the list", async (
       on: ["note:b"],
     }).scope("notes.list");
     assert(beside.ok);
-    assertEquals(beside.query.filter, { _id: "note:b" });
+    assertEquals(filterOf(beside.query), { _id: "note:b" });
   }
 });
 
@@ -221,6 +304,272 @@ test("reach: a grant on one parent does not reach every parent", async () => {
   );
   assertEquals(await every.reach("pages.read"), "all");
   assertEquals(await every.reach("pages.create"), "all");
+});
+
+test("reach: a grant that covers every row is enough, whatever stands beside it", async () => {
+  const note = entity("note", {
+    load: (id) => ({ _id: id }),
+    conditions: { sure: { test: () => false, whenUnknown: "allow" } },
+  });
+  const own = defineRule({
+    name: "own",
+    when: "own",
+    perDocument: true,
+    check: () => false,
+  });
+  const notes = permissions(note, "notes", {
+    read: action({ rules: [own] }),
+  });
+  const every = notes.grant("read", { on: ALL });
+  const doubtful: Grant[] = [
+    notes.grant("read", { on: ALL, when: ["sure"] }),
+    { key: "notes.read", on: ["note:*"], when: ["own"] },
+  ];
+  for (const doubt of doubtful) {
+    const contextOf = (...grants: Grant[]) =>
+      createSystem({
+        permissions: [notes],
+        providers: [() => grants],
+      }).context({ subject: { id: "account:ada" } });
+    const alone = contextOf(doubt);
+    assertEquals(await alone.reach("notes.read"), "some");
+    assertEquals((await alone.scope("notes.read")).ok, false);
+
+    const beside = contextOf(doubt, every);
+    assertEquals(await beside.reach("notes.read"), "all");
+    const scope = await beside.scope("notes.read");
+    assert(scope.ok);
+    assertEquals(filterOf(scope.query), {});
+  }
+
+  const parent = contextWith(
+    pages.grant("read", {
+      on: ALL,
+      parents: { workspace: { archived: true } },
+    }),
+    pages.grant("read", { on: ALL }),
+  );
+  assertEquals(await parent.reach("pages.read"), "all");
+});
+
+test("condition: an owner or a member under a dotted name is read alike by a check and a list", async () => {
+  type Memo = {
+    readonly _id: string;
+    readonly meta?: { readonly by?: string; readonly team?: readonly string[] };
+    readonly "meta.by": string;
+    readonly "meta.team": readonly string[];
+  };
+  const rows = [
+    { _id: "memo:mine", meta: { by: "account:ada", team: ["account:ada"] } },
+    { _id: "memo:other", meta: { by: "account:bob", team: ["account:bob"] } },
+    { _id: "memo:none" },
+  ] as unknown as readonly Memo[];
+  const memo = entity("memo", {
+    load: (id): Memo | undefined => rows.find((row) => row._id === id),
+    conditions: {
+      owned: { owner: "meta.by" },
+      shared: { member: "meta.team" },
+    },
+  });
+  for (const name of ["owned", "shared"] as const) {
+    const memos = permissions(memo, "memos", {
+      read: action(),
+      remove: action({ forbid: [name] }),
+    });
+    const ctx = createSystem({
+      permissions: [memos],
+      providers: [
+        () => [
+          memos.grant("read", { on: ALL, when: [name] }),
+          memos.grant("remove", { on: ALL }),
+        ],
+      ],
+    }).context({ subject: { id: "account:ada" } });
+    const mine = { "memos.read": true, "memos.remove": false } as const;
+    for (const key of ["memos.read", "memos.remove"] as const) {
+      const scope = await ctx.scope(key);
+      assert(scope.ok);
+      const listed = memory().compile(scope.plan);
+      for (const row of rows) {
+        const accepted = (await ctx.check(key, row._id)).ok;
+        assertEquals(accepted, (row._id === "memo:mine") === mine[key]);
+        assertEquals(listed(row), accepted, `${name} ${key} ${row._id}`);
+      }
+    }
+  }
+});
+
+test("list: what its read action forbids or rules out is left out of the query", async () => {
+  type Memo = {
+    readonly _id: string;
+    readonly by: string;
+    readonly size: number;
+  };
+  const rows: readonly Memo[] = [
+    { _id: "memo:mine", by: "account:ada", size: 1 },
+    { _id: "memo:small", by: "account:bob", size: 1 },
+    { _id: "memo:large", by: "account:bob", size: 9 },
+  ];
+  const memo = entity("memo", {
+    load: (id): Memo | undefined => rows.find((row) => row._id === id),
+    conditions: { owned: { owner: "by" } },
+  });
+  const small = defineRule({
+    name: "small",
+    perDocument: true,
+    check: async (context) => ((await context.doc()) as Memo).size < 5,
+    rows: () => ({ size: { $lt: 5 } }),
+  });
+  const memos = permissions(memo, "memos", {
+    read: action({ forbid: ["owned"], rules: [small] }),
+    list: list("read"),
+  });
+  const ctx = createSystem({
+    permissions: [memos],
+    providers: [() => [memos.grant("list", { on: ALL })]],
+  }).context({ subject: { id: "account:ada" } });
+  const scope = await ctx.scope("memos.list");
+  assert(scope.ok);
+  const listed = memory().compile(scope.plan);
+  for (const row of rows) {
+    const expected = row._id === "memo:small";
+    assertEquals(listed(row), expected, row._id);
+    assertEquals((await scope.project(row)) !== null, expected, row._id);
+    assertEquals((await ctx.check("memos.list", row._id)).ok, expected);
+  }
+});
+
+test("rule: one that looks at the document's id is refused in a list, whatever it answers there", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const space = entity("space", {});
+  const page = space.child("page", { load: (_space, id) => ({ _id: id }) });
+  const answers = {
+    decidable: (context: RuleContext) => !context.decidable,
+    ids: (context: RuleContext) => context.ids.at(-1) !== "memo:x",
+    doc: async (context: RuleContext) => {
+      try {
+        await context.doc();
+        return false;
+      } catch {
+        return true;
+      }
+    },
+  };
+  for (const [name, check] of Object.entries(answers)) {
+    const memos = permissions(memo, "memos", {
+      read: action({ rules: [defineRule({ name, check })] }),
+    });
+    const ctx = createSystem({
+      permissions: [memos],
+      providers: [() => [memos.grant("read", { on: ALL })]],
+    }).context({ subject: { id: "account:ada" } });
+    assertEquals((await ctx.check("memos.read", "memo:x")).ok, false, name);
+    assertEquals(await ctx.could("memos.read"), true, name);
+    assertEquals(await ctx.reach("memos.read"), "some", name);
+    assertEquals(await ctx.scope("memos.read"), {
+      ok: false,
+      reasons: [
+        `rule "${name}" of "memos.read" decides per document and declares no rows`,
+      ],
+    });
+  }
+
+  const parentOnly = defineRule({
+    name: "parent-only",
+    check: ({ ids }) => ids[0] === "space:1",
+  });
+  const pagesOf = permissions(page, "pages", {
+    read: action({ rules: [parentOnly] }),
+  });
+  const ctx = createSystem({
+    permissions: [pagesOf],
+    providers: [() => [pagesOf.grant("read", { on: ALL })]],
+  }).context({ subject: { id: "account:ada" } });
+  assertEquals((await ctx.scope("pages.read", "space:1")).ok, true);
+  assertEquals((await ctx.scope("pages.read", "space:2")).ok, false);
+});
+
+test("rule: a no given because the document is not known yet hides nothing a check accepts", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const checks = {
+    decidable: (context: RuleContext) => context.decidable,
+    ids: (context: RuleContext) => context.ids[0] === "memo:x",
+    doc: async (context: RuleContext) => (await context.doc()) !== null,
+  };
+  for (const [name, check] of Object.entries(checks)) {
+    const memos = permissions(memo, "memos", {
+      read: action({ rules: [defineRule({ name, check })] }),
+    });
+    const errors: unknown[] = [];
+    const ctx = createSystem({
+      permissions: [memos],
+      providers: [() => [memos.grant("read", { on: ALL })]],
+      hooks: { onError: (event) => errors.push(event) },
+    }).context({ subject: { id: "account:ada" } });
+    assertEquals((await ctx.check("memos.read", "memo:x")).ok, true, name);
+    assertEquals(await ctx.could("memos.read"), true, name);
+    assertEquals(await ctx.reach("memos.read"), "some", name);
+    assertEquals((await ctx.scope("memos.read")).ok, false, name);
+    assertEquals(errors, [], name);
+  }
+});
+
+test("list: a rule of its read action sees the key of that action", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const keys: string[] = [];
+  const notRead = defineRule({
+    name: "not-read",
+    check: ({ key, grant }) => {
+      keys.push(`${key} ${grant.key}`);
+      return key !== "memos.read";
+    },
+  });
+  const memos = permissions(memo, "memos", {
+    read: action({ rules: [notRead] }),
+    list: list("read", { rules: [notRead] }),
+  });
+  const ctx = createSystem({
+    permissions: [memos],
+    providers: [() => [memos.grant("list", { on: ALL })]],
+  }).context({ subject: { id: "account:ada" } });
+  assertEquals((await ctx.scope("memos.list")).ok, false);
+  assertEquals(keys, ["memos.list memos.list", "memos.read memos.read"]);
+});
+
+test("list: a condition its read action does not know refuses the query, unless every row can be read", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const bulk = defineRule({ name: "bulk", when: "bulk", check: () => true });
+  const memos = permissions(memo, "memos", {
+    read: action(),
+    list: list("read", { rules: [bulk] }),
+  });
+  const bulkGrant: Grant = {
+    key: "memos.list",
+    on: ["memo:*"],
+    when: ["bulk"],
+  };
+  const scopeWith = (...grants: Grant[]) =>
+    createSystem({ permissions: [memos], providers: [() => grants] })
+      .context({ subject: { id: "account:ada" } })
+      .scope("memos.list");
+  const reasons = [
+    'condition "bulk" of "memos.list" is unknown to "memos.read", which would drop the rows it lists',
+  ];
+  assertEquals(await scopeWith(bulkGrant), { ok: false, reasons });
+  assertEquals(
+    await scopeWith(bulkGrant, memos.grant("read", { on: "memo:1" })),
+    { ok: false, reasons },
+  );
+  for (const key of ["read", "list"] as const) {
+    const scope = await scopeWith(bulkGrant, memos.grant(key, { on: ALL }));
+    assert(scope.ok, key);
+    assertEquals(await scope.project({ _id: "memo:1" }), { _id: "memo:1" });
+  }
+});
+
+test("reach: an empty condition restricts no row", async () => {
+  const ctx = contextWith(pages.grant("read", { on: ALL, where: {} }));
+  assertEquals(await ctx.reach("pages.read"), "all");
 });
 
 test("check: a list given as the input is reduced to the granted fields", async () => {
@@ -270,7 +619,7 @@ test("grant: a malformed condition on a parent never reaches the parent's list",
     }).context({ subject: { id: "account:ada" } });
     const scope = await ctx.scope("rooms.list");
     assert(scope.ok);
-    return scope.query.filter;
+    return filterOf(scope.query);
   };
   assertEquals(await scopeOf({ n: { $in: "x" } }), { _id: "room:1" });
   assertEquals(await scopeOf({ n: "x" }), {
@@ -296,7 +645,7 @@ test("scope: a pattern reaches the query as it was written", async () => {
     }).context({ subject: { id: "account:ada" } });
     const scope = await ctx.scope("notes.list");
     assert(scope.ok);
-    assertEquals(scope.query, { filter: { text }, stages: null });
+    assertEquals(scope.query, { filter: { text } });
   }
 });
 

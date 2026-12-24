@@ -256,8 +256,8 @@ test("workspace: a public link opens the documents it points to, in a check and 
   assert(scope.ok);
   assertEquals(scope.grants, ["public-links"]);
   assertEquals(scope.query, {
-    filter: {},
     stages: [
+      { $match: {} },
       {
         $lookup: {
           from: "links",

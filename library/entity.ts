@@ -1,4 +1,4 @@
-import type { Condition } from "./condition.ts";
+import { type Condition, holds } from "./condition.ts";
 import { type MaybePromise, pathKey } from "./engine/loader.ts";
 import type {
   ConditionContext,
@@ -144,10 +144,6 @@ type LooseOptions = {
 type LooseRelation = RelationSpec<unknown, readonly string[]>;
 type LooseCondition = ConditionSpec<unknown>;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function concreteIds(
   ids: readonly unknown[],
   length: number,
@@ -170,6 +166,19 @@ function answered(name: string, answer: unknown): unknown {
   throw new Error(`condition "${name}" must answer without a promise`);
 }
 
+function byField(
+  name: string,
+  rows: (subjectId: string) => Condition,
+): NamedCondition {
+  return {
+    name,
+    needsDoc: true,
+    rows,
+    whenUnknown: "deny",
+    holds: (doc, context) => holds(rows(context.subject.id), doc),
+  };
+}
+
 function namedCondition(
   name: string,
   spec: LooseCondition,
@@ -180,7 +189,6 @@ function namedCondition(
     return {
       name,
       needsDoc: false,
-      field: idField,
       rows: (subjectId) => ({ [idField]: subjectId }),
       whenUnknown: "deny",
       holds: (_doc, context) => context.ids[depth] === context.subject.id,
@@ -189,17 +197,9 @@ function namedCondition(
   if ("owner" in spec) {
     const owner = spec.owner;
     if (typeof owner === "string") {
-      return {
-        name,
-        needsDoc: true,
-        field: owner,
-        rows: (subjectId) => ({
-          [owner]: { $eq: subjectId, $not: { $type: "array" } },
-        }),
-        whenUnknown: "deny",
-        holds: (doc, context) =>
-          isRecord(doc) && doc[owner] === context.subject.id,
-      };
+      return byField(name, (subjectId) => ({
+        [owner]: { $eq: subjectId, $not: { $type: "array" } },
+      }));
     }
     return {
       name,
@@ -214,17 +214,9 @@ function namedCondition(
   if ("member" in spec) {
     const member = spec.member;
     if (typeof member === "string") {
-      return {
-        name,
-        needsDoc: true,
-        field: member,
-        rows: (subjectId) => ({ [member]: { $elemMatch: { $eq: subjectId } } }),
-        whenUnknown: "deny",
-        holds: (doc, context) => {
-          const list = isRecord(doc) ? doc[member] : undefined;
-          return Array.isArray(list) && list.includes(context.subject.id);
-        },
-      };
+      return byField(name, (subjectId) => ({
+        [member]: { $elemMatch: { $eq: subjectId } },
+      }));
     }
     return {
       name,

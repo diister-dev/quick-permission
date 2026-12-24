@@ -119,8 +119,7 @@ test("evolution: a resource that leaves the tenant leaves every role of that ten
     .context({ subject: { id: "user:author" } })
     .scope("expositions.list");
   assert(scope.ok);
-  assertEquals(scope.query.filter, { entrepriseId: ACME });
-  assertEquals(scope.query.stages, null);
+  assertEquals(scope.query, { filter: { entrepriseId: ACME } });
 });
 
 test("evolution: a subject that leaves the tenant holds nothing on the next request", async () => {

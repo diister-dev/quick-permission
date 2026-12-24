@@ -136,13 +136,21 @@ export function validateCondition(condition: unknown): void {
   inspect(condition, "$");
 }
 
-export function conditionProblem(condition: unknown): string | null {
+export function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function problemOf(read: () => unknown): string | null {
   try {
-    inspect(condition, "$");
+    read();
     return null;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return describeError(error);
   }
+}
+
+export function conditionProblem(condition: unknown): string | null {
+  return problemOf(() => inspect(condition, "$"));
 }
 
 const compiled = new Map<string, Tester>();
@@ -270,13 +278,8 @@ function valueImplies(
   );
 }
 
-function isWellFormed(condition: unknown, keys: KeyOrder): boolean {
-  try {
-    compileCondition(condition, keys);
-    return true;
-  } catch {
-    return false;
-  }
+export function testProblem(condition: unknown, keys: KeyOrder): string | null {
+  return problemOf(() => compileCondition(condition, keys));
 }
 
 // `keys` is the comparison both conditions are judged with. A condition that a
@@ -288,7 +291,8 @@ export function implies(
 ): boolean {
   if (wide === undefined) return true;
   if (!isCondition(wide) || !isCondition(narrow)) return false;
-  if (!isWellFormed(wide, keys) || !isWellFormed(narrow, keys)) return false;
+  if (testProblem(wide, keys) !== null) return false;
+  if (testProblem(narrow, keys) !== null) return false;
   const reading: Reading = { keys };
   const held = clausesOf(narrow);
   return clausesOf(wide).every(([field, value]) =>

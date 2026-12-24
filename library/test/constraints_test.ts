@@ -53,7 +53,7 @@ test("constraints: single matched grant exposes its condition as-is", async () =
   assertEquals(result.grants, ["g"]);
   const scope = await ctx.scope("users.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { role: "editor" }, stages: null });
+  assertEquals(scope.query, { filter: { role: "editor" } });
 });
 
 test("constraints: multiple matched grants become $or", async () => {
@@ -74,7 +74,6 @@ test("constraints: multiple matched grants become $or", async () => {
   assert(scope.ok);
   assertEquals(scope.query, {
     filter: { $or: [{ role: "editor" }, { orgId: "org:b" }] },
-    stages: null,
   });
 });
 
@@ -98,7 +97,7 @@ test("constraints: a grant without condition collapses the union to all rows", a
   assert(result.ok);
   const scope = await ctx.scope("users.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {}, stages: null });
+  assertEquals(scope.query, { filter: {} });
 });
 
 test("constraints: a capability question returns the union without loading", async () => {
@@ -126,7 +125,6 @@ test("constraints: a capability question returns the union without loading", asy
   assertEquals(loads, 0);
   assertEquals(scope.query, {
     filter: { $or: [{ _id: "user:lucas" }, { orgId: "org:b" }] },
-    stages: null,
   });
 });
 
@@ -164,7 +162,6 @@ test("constraints: $ne / $in operators carried through", async () => {
       status: { $ne: "external" },
       role: { $in: ["editor", "admin"] },
     },
-    stages: null,
   });
   const ko = await ctx.check("users.read", "user:other");
   assertEquals(ko.ok, false);
@@ -181,7 +178,7 @@ test("target: a grant on one instance becomes {_id: target[0]}", async () => {
     .context({ subject: { id: "s" } })
     .scope("users.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { _id: "user:lucas" }, stages: null });
+  assertEquals(scope.query, { filter: { _id: "user:lucas" } });
 });
 
 test("target: combines with the grant condition via AND inside the same grant", async () => {
@@ -207,7 +204,6 @@ test("target: combines with the grant condition via AND inside the same grant", 
   assert(scope.ok);
   assertEquals(scope.query, {
     filter: { $and: [{ status: "active" }, { _id: "user:lucas" }] },
-    stages: null,
   });
 });
 
@@ -222,7 +218,7 @@ test("target: a wildcard target emits no constraint", async () => {
     .context({ subject: { id: "s" } })
     .scope("users.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {}, stages: null });
+  assertEquals(scope.query, { filter: {} });
 });
 
 test("target: a child entity is constrained by its own segment", async () => {
@@ -239,7 +235,7 @@ test("target: a child entity is constrained by its own segment", async () => {
     .context({ subject: { id: "s" } })
     .scope("expo.badges.read", "expo:e1");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { _id: "badge:b42" }, stages: null });
+  assertEquals(scope.query, { filter: { _id: "badge:b42" } });
 });
 
 test("constraints: conditions on the parent and the entity AND-merged within a grant", async () => {
@@ -267,7 +263,7 @@ test("constraints: conditions on the parent and the entity AND-merged within a g
     .context({ subject: { id: "s" } })
     .scope("expositions.badges.read", "exposition:e1");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { status: "active" }, stages: null });
+  assertEquals(scope.query, { filter: { status: "active" } });
 });
 
 test("constraints: $where operator rejected by whitelist", async () => {

@@ -42,7 +42,7 @@ Blocks marked `0.9` show the old API; every other block runs against 0.10.
 | `seg` | removed: segments come from the entities |
 | `defineRule({ kind, needs, flag, check })` | `defineRule({ name, when, perDocument, check, rows })` (section 4) |
 | `inputMatch()` | `action({ input: true })` and the grant's `input` |
-| `matchPath()` | built in: `targetConstraint` (default `true`) |
+| `matchPath()` | built in: a grant on some ids lists only these rows |
 | `requireSelf({ flag })` | condition `{ self: true }` and grant `when` |
 | `applyFilter`, `pickFields` | removed: `check` and `scope.project` return trimmed documents |
 | `isCapabilityQuery` | removed: the method states the question (`check` or `could` / `reach` / `scope`) |
@@ -306,7 +306,7 @@ const document = workspace.child("document", {
 | `requireSelf({ flag: "self" })` | `conditions: { self: { self: true } }` on the entity |
 | `documentOf.requireTruthy()` | `verifyExists: true` on the entity |
 | a rule that denies when the subject is the author | `action({ forbid: ["author"] })` |
-| `matchPath()` | nothing: `targetConstraint` is on by default |
+| `matchPath()` | nothing: a grant on some ids lists only these rows |
 
 ### Intermediate to bundle and list
 
@@ -380,7 +380,7 @@ console.log(longEnough.name, typeof longEnough.rows);
 | `result.data` (filtered document) | `result.doc` / `result.input` of `check`; `scope.project(doc)` for a list |
 | `result.matchedGrants` | `result.grants` |
 | `sys.can(subject, key, target)` | `sys.context({ subject }).check(...)` |
-| `ctx.can(variableKey, target)` | `ctx.ask(variableKey, target)` |
+| `ctx.can(variableKey, target)` | `ctx.ask(variableKey, target)`, with concrete ids; a wildcard gives `false` |
 | `ctx.preseed(resource, docs, { dedupKey })` | `ctx.seed(entity, docs, ...parentIds)` |
 | `ctx.preseed(indirect, docs, { dedupKey, value })` | `ctx.seedRelated(entity, relation, rows, ...ids)` per document |
 | `ctx.dumpGrants()` | `ctx.heldGrants()` |
@@ -399,12 +399,12 @@ held.set("account:bob", [documents.grant("list", { on: [W1, ALL], when: ["author
 const ctx = system.context({ subject: { id: "account:bob" } });
 const scope = await ctx.scope("workspaces.documents.list", W1);
 console.log(scope.ok && scope.query);
-// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
 ```
 
 `check` with a wildcard id returns `ok: false` and names `could`, `reach` and
-`scope`. With `stages` set, run `collection.aggregate(stages)`; `filter` is
-then only the first `$match` of the pipeline. The query keeps the rows within
+`scope`. The query holds `filter` or `stages`, never both: with `stages`, run
+`collection.aggregate(stages)`. The query keeps the rows within
 the parents you named, but selecting the children of those parents (here
 `workspaceId: "workspace:w1"`) is your job.
 
@@ -414,8 +414,8 @@ the parents you named, but selecting the children of those parents (here
 the conditions on the document across grants, and the joined conditions
 across grants, separately: a row matching the document condition of one grant
 and the joined condition of another passed the filter. 0.10 keeps each
-grant's conditions in one alternative. The pipeline now starts with a
-`$match` only when every alternative has a condition on the document, and
+grant's conditions in one alternative. The pipeline always starts with a
+`$match`, empty when an alternative has no condition on the document, and
 ends with one `$match` that is an `$or` of the alternatives.
 What to do: run `stages` as given, never edit them; update tests that compare
 pipelines; replace the `"<self>"` placeholder of same-collection lookups, or

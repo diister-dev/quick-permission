@@ -403,14 +403,17 @@ excludes with `forbid`.
 | `{ owner: (doc) => id }`, `{ member: (doc) => ids }` | same, computed | none |
 | `{ test: (doc, context) => boolean, whenUnknown }` | the function returns `true` | none |
 
-A condition without a field cannot become a row filter. On a question with no
+A field may be a dotted path (`"meta.by"`); a check runs the row filter of the
+table on the document, so both read it as MongoDB does. A condition without a
+field cannot become a row filter. On a question with no
 concrete document, a grant that needs it is refused, unless the condition is a
 `test` with `whenUnknown: "allow"`: then the grant passes and the answer stays
-partial (`reach` answers `some`, and `scope` relies on the per-row
-projection). `context` holds `subject`, `ids`, `input`, `at`, `ip` and the
-`grant`. A `forbid` condition with a field becomes a `$ne` row filter; one
-without a field is applied only on a concrete document, so a list query does
-not exclude its rows and the per-row projection drops them.
+partial (`reach` answers `some`), and `scope` refuses the key, since no query
+could leave out the rows the test refuses. `context` holds `subject`, `ids`,
+`input`, `at`, `ip` and the `grant`. `forbid` turns the row filter of a
+condition into its opposite, and `scope` refuses a key that forbids a condition
+without one. To list such a key, replace the condition by a
+[custom rule](#custom-rules) that gives its `rows`.
 
 ```ts
 held.set("account:bob", [
@@ -425,7 +428,7 @@ console.log((await bob.check("workspaces.documents.update", W1, "document:d1", e
 // false
 const editable = await bob.scope("workspaces.documents.update", W1);
 console.log(editable.ok && editable.query);
-// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
 ```
 
 **Ownership** (`belongsTo`) says what an entity belongs to. It is read only by
@@ -451,13 +454,14 @@ Each key is `<prefix>.<name>`. Without a prefix, the names are the full keys.
 | `fields` | `"doc"`: a check returns the document trimmed to the grant's `fields`. `"input"`: a check returns the input trimmed to the grant's `fields` |
 | `input` | `true`: a grant may carry an `input` condition, tested against the input of the check |
 | `forbid` | names of the entity's conditions that deny the action for every grant when they hold, or when the document they read is not found |
-| `targetConstraint` | default `true`: a grant that pins one document adds `{ [idField]: id }` to the list filter, and one on `"document:acme-*"` the ids that start with `document:acme-`. `false` leaves it out |
 | `rules` | [custom rules](#custom-rules) |
 | `meta` | free metadata, returned by the [catalog](#catalog-and-introspection) |
 
 `list(read, options)` declares a list key. It includes the action `read`, so a
 list grant also grants `read` on each row, and `scope` takes the fields of
-each row from `read`. `options.includes` adds more keys.
+each row from `read`. The `forbid` and the `rules` of `read` hold for the list
+too, so its query leaves out the rows `read` refuses. `options.includes` adds
+more keys.
 
 `bundle(includes, options)` declares a key that grants the keys it includes.
 A grant on a bundle becomes one grant per included key, with the same target
@@ -472,7 +476,7 @@ links the declaration cannot express. A bundle accepts `on`, `fields: "doc"`,
 ```ts
 const reviews = permissions(document, "reviews", {
   read: action({ fields: "doc", meta: { label: "Read for review" } }),
-  approve: action({ targetConstraint: false }),
+  approve: action(),
   everything: bundle(["read", "approve", external("workspaces.documents.read")]),
 });
 
@@ -578,8 +582,8 @@ delegation (code `invalid`). It is refused when:
 - the key is unknown;
 - the target is missing, has the wrong length, or a segment of the wrong
   type;
-- `where`, `input`, a value of `parents` or `related` is not a condition, or
-  holds a forbidden operator or an undefined value;
+- `where`, `input`, a value of `parents` or `related` is not a condition, is
+  malformed, or holds a forbidden operator or an undefined value;
 - `where` is set on a key that does not act on a document with a `load`, a
   name in `parents` is not a stored parent of the key, a name in `related` is
   not a relation of its entity;
@@ -662,10 +666,10 @@ a new one per request. There is no check outside a context.
 | Method | Answers |
 | --- | --- |
 | `check(key, ...ids, options?)` | may the subject act on this document? `ids` must be concrete; a wildcard gives `ok: false` |
-| `could(key, ...ids)` | is there at least one document the subject may act on? Ids left out are wildcards; an id given as `undefined` is refused, and so it is in `reach` |
+| `could(key, ...ids)` | is there at least one document the subject may act on? Ids left out are wildcards; an id given as `undefined`, or a concrete id under a wildcard, is refused, and so it is in `reach` |
 | `reach(key, ...ids)` | `"all"`, `"some"` or `"none"` |
 | `scope(key, ...parentIds)` | which rows of the list may the subject see? |
-| `ask(key, target, options?)` | `check` or `could` for a key known only at run time; never throws, an unknown key gives `false` |
+| `ask(key, target, options?)` | `check` for a key known only at run time, as a boolean; never throws, an unknown key or a wildcard gives `false` |
 
 `check` returns `{ ok: true, grants, doc?, input? }`, or `{ ok: false,
 reasons }`. `grants` lists the `id` of every grant that passed. `doc` is the
@@ -678,8 +682,8 @@ context for one check.
 
 - `"none"`: no grant passes;
 - `"all"`: the ids are all concrete and a grant passes, or at least one
-  passing grant covers every row with no condition, and no passing grant left
-  a condition undecided or carries a per-document rule;
+  passing grant covers every row by itself, with no condition, none left
+  undecided and no per-document rule;
 - `"some"`: a grant passes, but only for part of the rows, or for rows the
   library cannot tell without loading them (a `test` condition with
   `whenUnknown: "allow"`, a condition on a parent that was not named, a grant
@@ -702,7 +706,9 @@ The query restricts rows within the parents you named. Selecting the children
 of those parents (here, `workspaceId`) stays your job: the library does not
 know which field links a child to its parent. `scope` refuses (`ok: false`)
 when the parents are not concrete, and when a passing grant meets a
-per-document rule that declares no `rows`.
+per-document rule that declares no `rows`, or a condition only the document can
+decide (`whenUnknown: "allow"`, or a `forbid` without a row filter), unless
+another grant covers every row by itself.
 
 ```ts
 held.set("account:bob", [
@@ -720,8 +726,8 @@ console.log(await reader.ask("workspaces.documents.read", [W1, "document:d2"]));
 
 const page = await reader.scope("workspaces.documents.list", W1);
 if (page.ok) {
-  console.log(page.grants, page.query.filter);
-  // ["own"] { authorId: { $eq: "account:bob", $not: { $type: "array" } } }
+  console.log(page.grants, page.query);
+  // ["own"] { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
   const docs = [...db.documents.values()].filter((doc) => doc.workspaceId === W1);
   reader.seed(document, docs, W1);
   console.log(await page.projectAll(docs));
@@ -840,15 +846,15 @@ an optional `where` on the entity and an optional `through`: a list of
 `{ relation, where }` steps, each meaning "one joined row of this relation
 holds this condition". An alternative with neither opens the whole list.
 
-**`mongo(options)`** returns `{ filter, stages }`:
+**`mongo(options)`** returns `{ filter }` or `{ stages }`, never both:
 
-- without a relation, `stages` is `null` and `filter` is the whole answer:
-  `collection.find(filter)`;
-- with a relation, `stages` is the pipeline: a first `$match` on the entity
-  when every alternative has a condition on it, one `$lookup` per relation,
-  then a `$match` that keeps each alternative's conditions together. Run
-  `collection.aggregate(stages)`. `filter` is then only the pre-filter already
-  inside the pipeline.
+- without a relation, `{ filter }`: `collection.find(filter)`;
+- with a relation, `{ stages }`, the pipeline: a first `$match` on the entity
+  (empty when an alternative has no condition on it), one `$lookup` per
+  relation, then a `$match` that keeps each alternative's conditions together.
+  Run `collection.aggregate(stages)`. There is no `filter` then: a query
+  without the joins would show too much. The first stage only saves work; the
+  last one makes the list exact.
 
 A relation without `foreignCollection` joins the entity's own collection. Its
 `$lookup` reads `from: "<self>"`: replace the placeholder with the name of the
@@ -866,7 +872,7 @@ async function listDocuments(collection: Collection, subjectId: string) {
   if (!scope.ok) return [];
   const inWorkspace = { workspaceId: W1 };
   const rows =
-    scope.query.stages === null
+    "filter" in scope.query
       ? await collection.find({ $and: [inWorkspace, scope.query.filter] }).toArray()
       : await collection.aggregate([{ $match: inWorkspace }, ...scope.query.stages]).toArray();
   return scope.projectAll(rows as unknown as Document[]);
@@ -892,9 +898,10 @@ held.set("account:guest", [
 ]);
 const guest = system.context({ subject: { id: "account:guest" } });
 const shared = await guest.scope("workspaces.documents.list", W1);
-if (shared.ok) {
+if (shared.ok && "stages" in shared.query) {
   console.log(JSON.stringify(shared.query.stages));
-  // [{"$lookup":{"from":"links","localField":"_id","foreignField":"documentId",
+  // [{"$match":{}},
+  //  {"$lookup":{"from":"links","localField":"_id","foreignField":"documentId",
   //   "pipeline":[{"$match":{"kind":"share"}}],"as":"_links_of_document"}},
   //  {"$match":{"_links_of_document":{"$elemMatch":{"kind":"share","audience":"public"}}}}]
   const keeps = memory().compile(shared.plan);
@@ -1086,7 +1093,15 @@ and rejects when it is not concrete) and `parent(name)` (the same for a
 parent). A rule that throws rejects the grant it ran for, and reaches
 `onError`.
 
-A rule without `perDocument` runs for every question, `decidable` or not. A
+A rule without `perDocument` runs for every question, `decidable` or not. On a
+question without a concrete document, if it reads `decidable`, the wildcard
+among `ids`, or a `doc()` that is not there, its answer is a guess, a yes, a no
+or an error alike: `could` answers `true`, `reach` answers `"some"`, and
+`scope` refuses the key, as for a per-document rule without `rows`. Reading the
+id of a parent that was named is no guess. In a list, the rules of its `read`
+action run with the `key` of that action. A grant whose `when` holds a name
+that only the list's rules read gives no `read`: `scope` refuses it, unless
+another grant lets the subject read every row. A
 per-document rule runs only on a concrete document. On a list, its `rows`
 condition joins the grant's row filter. Without `rows`, the library cannot
 build an exact list, so `scope` refuses the key instead of returning rows it
@@ -1285,9 +1300,12 @@ Behaviours that are deliberate, and worth knowing before relying on them.
 - **`scope.query` does not add the parent link.** It restricts rows by what
   the grants say. The filter on the parents the scope was asked for
   (`{ workspaceId }`) stays in the caller's own query.
-- **With `stages`, `filter` is only a first cut.** When a plan goes through a
-  relation, the last `$match` of `stages` is what makes the list exact. Running
-  `filter` alone would show too much.
+- **A list reads the collection, a check reads `load`.** When `load` hides a
+  stored row (a soft-deleted one, another tenant's), `scope.query` cannot know
+  it: put the same condition (`{ deletedAt: null }`) in your own query, beside
+  the parent link. The same goes for a stored id that no check accepts: one
+  that is not a string, or that ends with `*`. `project` drops an unusable id,
+  but not a row `load` would have hidden: it decides on the row it is given.
 - **A check trusts the rows a relation's `load` returns.** The relation's
   `only` is applied by the storage adapters, so `load` must return only the
   rows `only` describes.

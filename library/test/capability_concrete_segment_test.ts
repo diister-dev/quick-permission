@@ -59,8 +59,7 @@ test("capability with a concrete parent: the parent is loaded and its condition 
   );
   const scope = await ctx.scope("participants.list", "exposition:beta-owned");
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, null);
+  assertEquals(scope.query, { filter: {} });
 
   assertEquals(
     await ctx.could("participants.list", "exposition:globex-owned"),

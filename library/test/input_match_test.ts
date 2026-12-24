@@ -350,6 +350,22 @@ test("input: a condition MongoDB would refuse is read by the check", async () =>
   }
 });
 
+test("input: a condition no check could read is refused with its grant", () => {
+  const { explain, audit } = createSystem({ permissions: [invitations] });
+  const malformed: Condition[] = [
+    { rate: { $gt: 3, plain: 1 } },
+    { $or: { role: "member" } },
+    { mail: { $regex: "(" } },
+    { mail: { $options: "i" } },
+  ];
+  for (const input of malformed) {
+    const grant: Grant = { key: "invitations.create", on: [...ON], input };
+    const label = JSON.stringify(input);
+    assert(explain(grant) !== null, label);
+    assertEquals(audit([grant]).length, 1, label);
+  }
+});
+
 test("input: unconditional grant + input -> ok", async () => {
   const ctx = contextWith([invitations.grant("create", { on: ON })]);
   const result = await ctx.check("invitations.create", ...ON, {

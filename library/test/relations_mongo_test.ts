@@ -13,6 +13,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
+import { stagesOf } from "./+query.ts";
 
 const MONGO_URL =
   process.env.MONGO_URL ?? "mongodb://localhost:27017/?directConnection=true";
@@ -179,7 +180,7 @@ test("e2e case A: self-lookup returns the participants that are members of Acme"
     ]);
 
     assert(scope.ok);
-    assert(scope.query.stages, "expected stages");
+    assert("stages" in scope.query, "expected stages");
     const ids = await runPipeline(client, collName, scope.query.stages);
     assertEquals(ids, ["participant:p1"]);
   });
@@ -248,7 +249,7 @@ test("e2e case A: cross-grant fusion (two organisations) returns the participant
     ]);
 
     assert(scope.ok);
-    assert(scope.query.stages, "expected stages");
+    assert("stages" in scope.query, "expected stages");
     const ids = await runPipeline(client, collName, scope.query.stages);
     assertEquals(ids, ["participant:p1", "participant:p2", "participant:p3"]);
   });
@@ -318,7 +319,7 @@ test("e2e case D: cross-collection lookup into a global users collection", async
         .scope("participants.list", "exposition:X");
 
       assert(scope.ok);
-      assert(scope.query.stages, "expected stages");
+      assert("stages" in scope.query, "expected stages");
       const ids = await runPipeline(client, collName, scope.query.stages);
       assertEquals(ids, ["participant:p1", "participant:p3"]);
     } finally {
@@ -435,7 +436,8 @@ test("e2e case B: chain participant -> user -> entreprise_member", async () => {
         .scope("participants.list", "exposition:X");
 
       assert(scope.ok);
-      assertEquals(scope.query.stages, [
+      assertEquals(stagesOf(scope.query), [
+        { $match: {} },
         {
           $lookup: {
             from: usersColl,
@@ -473,7 +475,7 @@ test("e2e case B: chain participant -> user -> entreprise_member", async () => {
           },
         },
       ]);
-      assert(scope.query.stages, "expected stages");
+      assert("stages" in scope.query, "expected stages");
       const ids = await runPipeline(client, collName, scope.query.stages);
       assertEquals(ids, ["participant:p1", "participant:p3"]);
     } finally {
@@ -529,10 +531,7 @@ test("e2e exact list filter: an entity condition of one grant and a relation con
     ]);
 
     assert(scope.ok);
-    assertEquals(scope.query.filter, {
-      $or: [{ tier: "gold" }, { tier: "silver" }],
-    });
-    assertEquals(scope.query.stages, [
+    assertEquals(stagesOf(scope.query), [
       { $match: { $or: [{ tier: "gold" }, { tier: "silver" }] } },
       {
         $lookup: {
@@ -576,7 +575,7 @@ test("e2e exact list filter: an entity condition of one grant and a relation con
         },
       },
     ]);
-    assert(scope.query.stages, "expected stages");
+    assert("stages" in scope.query, "expected stages");
     const ids = await runPipeline(client, collName, scope.query.stages);
     assertEquals(ids, ["participant:gold-acme", "participant:silver-globex"]);
 
@@ -684,7 +683,7 @@ test("e2e: a path that ends on empty lists joins no row, at any depth", async ()
           .context({ subject: { id: "user:lucas" } })
           .scope("participants.list", "exposition:X");
         assert(scope.ok);
-        assert(scope.query.stages, "expected stages");
+        assert("stages" in scope.query, "expected stages");
         assertEquals(
           await runPipeline(client, collName, scope.query.stages),
           ["participant:list", "participant:two", "participant:value"],
@@ -752,7 +751,7 @@ test("e2e: a joined list that holds a null still joins on its values", async () 
           .context({ subject: { id: "user:lucas" } })
           .scope("participants.list", "exposition:X");
         assert(scope.ok);
-        assert(scope.query.stages, "expected stages");
+        assert("stages" in scope.query, "expected stages");
         assertEquals(
           await runPipeline(client, collName, scope.query.stages),
           expected[relation],
@@ -824,7 +823,7 @@ test("e2e: a document without the joined field is not joined to rows without it"
           .context({ subject: { id: "user:lucas" } })
           .scope("participants.list", "exposition:X");
         assert(scope.ok);
-        assert(scope.query.stages, "expected stages");
+        assert("stages" in scope.query, "expected stages");
         assertEquals(await runPipeline(client, collName, scope.query.stages), [
           "participant:ada",
         ]);

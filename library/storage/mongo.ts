@@ -11,10 +11,9 @@ import {
 export type MongoFilter = Readonly<Record<string, unknown>>;
 export type MongoStage = Readonly<Record<string, unknown>>;
 
-export type MongoQuery = {
-  readonly filter: MongoFilter;
-  readonly stages: readonly MongoStage[] | null;
-};
+export type MongoQuery =
+  | { readonly filter: MongoFilter }
+  | { readonly stages: readonly MongoStage[] };
 
 export type MongoOptions = {
   readonly sameCollection?: string;
@@ -130,21 +129,20 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
     name: "mongo",
     compile(plan: Plan): MongoQuery {
       if (plan.alternatives.some(isUnrestricted)) {
-        return { filter: {}, stages: null };
+        return { filter: {} };
       }
       const relations = relationsOf(plan);
       if (relations.length === 0) {
-        return { filter: any(plan.alternatives.map(matchOf)), stages: null };
+        return { filter: any(plan.alternatives.map(matchOf)) };
       }
       const own = plan.alternatives
         .map((alternative) => alternative.where)
         .filter(present);
-      const filter =
+      const common =
         own.length === plan.alternatives.length ? any(own.map(checked)) : {};
       return {
-        filter,
         stages: [
-          ...(Object.keys(filter).length > 0 ? [{ $match: filter }] : []),
+          { $match: common },
           ...relations.map(lookup),
           { $match: any(plan.alternatives.map(matchOf)) },
         ],

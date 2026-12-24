@@ -23,7 +23,6 @@ export type ConditionContext = Facts & { readonly grant: Grant };
 export type NamedCondition = {
   readonly name: string;
   readonly needsDoc: boolean;
-  readonly field?: string;
   readonly rows?: (subjectId: string) => Condition;
   readonly whenUnknown: "allow" | "deny";
   holds(doc: unknown, context: ConditionContext): boolean;
@@ -79,6 +78,8 @@ export type CustomRule = {
   rows?(context: RuleContext): Condition | null;
 };
 
+export type KeyedRule = { readonly rule: CustomRule; readonly key: string };
+
 export type KeyModel = {
   readonly key: string;
   readonly kind: "action" | "list" | "bundle";
@@ -93,8 +94,7 @@ export type KeyModel = {
   readonly fields: "doc" | "input" | null;
   readonly input: boolean;
   readonly forbid: readonly string[];
-  readonly targetConstraint: boolean;
-  readonly rules: readonly CustomRule[];
+  readonly rules: readonly KeyedRule[];
   readonly parents: ReadonlySet<string>;
   readonly conditions: ReadonlySet<string>;
   readonly expand: ((grant: Grant) => readonly Grant[]) | undefined;

@@ -1,4 +1,4 @@
-import { deepEqual } from "../condition.ts";
+import { deepEqual, isEmpty } from "../condition.ts";
 import type { Condition } from "../grant.ts";
 
 export type RelationInfo = {
@@ -28,10 +28,6 @@ export interface StorageAdapter<TQuery> {
 }
 
 export const EVERYTHING: Plan = { alternatives: [{}] };
-
-function isEmpty(condition: Condition | undefined): boolean {
-  return condition === undefined || Object.keys(condition).length === 0;
-}
 
 export function isUnrestricted(alternative: Alternative): boolean {
   return (

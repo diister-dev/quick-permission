@@ -5,6 +5,7 @@ import {
   type Rejection,
   type ValidGrant,
 } from "../compile.ts";
+import { describeError } from "../condition.ts";
 import type {
   Grant,
   GrantProvider,
@@ -68,10 +69,6 @@ export interface Providers {
 }
 
 const REPORTED_LIMIT = 2000;
-
-export function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
 
 export function callHook(invoke: () => void): void {
   try {
