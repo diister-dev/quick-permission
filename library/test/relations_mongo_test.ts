@@ -450,7 +450,18 @@ test("e2e case B: chain participant -> user -> entreprise_member", async () => {
             let: {
               src: { $arrayElemAt: ["$_user_of_participant._id", 0] },
             },
-            pipeline: [{ $match: { $expr: { $eq: ["$userId", "$$src"] } } }],
+            pipeline: [
+              {
+                $match: {
+                  $expr: {
+                    $and: [
+                      { $eq: ["$userId", "$$src"] },
+                      { $gt: ["$$src", null] },
+                    ],
+                  },
+                },
+              },
+            ],
             as: "_entreprise_members_of_user",
           },
         },
@@ -617,4 +628,210 @@ test("e2e security: a grant that pushes $where into a relation condition is reje
     rejections.every((rejection) => rejection.reason.includes("$where")),
     rejections.map((rejection) => rejection.reason).join("\n"),
   );
+});
+
+test("e2e: a path that ends on empty lists joins no row, at any depth", async () => {
+  await withMongo(async ({ client, collName }) => {
+    const membersColl = `${collName}_members`;
+    try {
+      const coll = collectionOf(client, collName);
+      const ada = "user:ada";
+      const authors = {
+        none: [],
+        without: [{}],
+        emptyList: [{ id: [] }],
+        nullList: [{ id: [null] }],
+        two: [{ id: [] }, { id: [ada] }],
+        list: [{ id: [ada] }],
+        value: [{ id: ada }],
+      };
+      await coll.insertMany(
+        Object.entries(authors).map(([name, list]) => ({
+          _id: `participant:${name}`,
+          _type: "participant",
+          authors: list,
+          teams: [{ authors: list }],
+        })),
+      );
+      await collectionOf(client, membersColl).insertMany([
+        { _id: "em:none", status: "active" },
+        { _id: "em:null", userId: null, status: "active" },
+        { _id: "em:ada", userId: ada, status: "active" },
+      ]);
+      const joined = (localField: string) => ({
+        localField,
+        foreignField: "userId",
+        foreignCollection: membersColl,
+        load: () => [],
+      });
+      const participant = entity("exposition", {}).child("participant", {
+        load: (_exposition, id) => coll.findOne({ _id: id }),
+        relations: {
+          near: joined("authors.id"),
+          far: joined("teams.authors.id"),
+        },
+      });
+      const set = permissions(participant, "participants", { list: action() });
+      for (const relation of ["near", "far"] as const) {
+        const grant = set.grant("list", {
+          on: ["exposition:X", ALL],
+          related: { [relation]: { status: "active" } },
+        });
+        const scope = await createSystem({
+          permissions: [set],
+          providers: [() => [grant]],
+        })
+          .context({ subject: { id: "user:lucas" } })
+          .scope("participants.list", "exposition:X");
+        assert(scope.ok);
+        assert(scope.query.stages, "expected stages");
+        assertEquals(
+          await runPipeline(client, collName, scope.query.stages),
+          ["participant:list", "participant:two", "participant:value"],
+          relation,
+        );
+      }
+    } finally {
+      await dropQuietly(client, membersColl);
+    }
+  });
+});
+
+test("e2e: a joined list that holds a null still joins on its values", async () => {
+  await withMongo(async ({ client, collName }) => {
+    const groupsColl = `${collName}_groups`;
+    try {
+      const coll = collectionOf(client, collName);
+      const row = (name: string, fields: object) => ({
+        _id: `participant:${name}`,
+        _type: "participant",
+        ...fields,
+      });
+      await coll.insertMany([
+        row("ada", { userId: "user:ada" }),
+        row("two", { userId: ["user:eve", null] }),
+        row("none", {}),
+        row("empty", { userId: [] }),
+      ]);
+      await collectionOf(client, groupsColl).insertMany([
+        { _id: "g:list", team: "list", userIds: ["user:ada", null] },
+        { _id: "g:eve", team: "list", userIds: ["user:eve"] },
+        {
+          _id: "g:members",
+          team: "members",
+          members: [{ userId: "user:ada" }, { email: "x" }],
+        },
+      ]);
+      const joined = (foreignField: string) => ({
+        localField: "userId",
+        foreignField,
+        foreignCollection: groupsColl,
+        load: () => [],
+      });
+      const participant = entity("exposition", {}).child("participant", {
+        load: (_exposition, id) => coll.findOne({ _id: id }),
+        relations: {
+          list: joined("userIds"),
+          members: joined("members.userId"),
+        },
+      });
+      const set = permissions(participant, "participants", { list: action() });
+      const expected = {
+        list: ["participant:ada", "participant:two"],
+        members: ["participant:ada"],
+      };
+      for (const relation of ["list", "members"] as const) {
+        const grant = set.grant("list", {
+          on: ["exposition:X", ALL],
+          related: { [relation]: { team: relation } },
+        });
+        const scope = await createSystem({
+          permissions: [set],
+          providers: [() => [grant]],
+        })
+          .context({ subject: { id: "user:lucas" } })
+          .scope("participants.list", "exposition:X");
+        assert(scope.ok);
+        assert(scope.query.stages, "expected stages");
+        assertEquals(
+          await runPipeline(client, collName, scope.query.stages),
+          expected[relation],
+        );
+      }
+    } finally {
+      await dropQuietly(client, groupsColl);
+    }
+  });
+});
+
+test("e2e: a document without the joined field is not joined to rows without it", async () => {
+  await withMongo(async ({ client, collName }) => {
+    const usersColl = `${collName}_users`;
+    const membersColl = `${collName}_members`;
+    try {
+      const coll = collectionOf(client, collName);
+      await coll.insertMany([
+        { _id: "participant:none", _type: "participant" },
+        { _id: "participant:null", _type: "participant", userId: null },
+        { _id: "participant:gone", _type: "participant", userId: "user:gone" },
+        { _id: "participant:ada", _type: "participant", userId: "user:ada" },
+      ]);
+      await collectionOf(client, usersColl).insertMany([{ _id: "user:ada" }]);
+      await collectionOf(client, membersColl).insertMany([
+        { _id: "em:none", status: "active" },
+        { _id: "em:null", userId: null, status: "active" },
+        { _id: "em:ada", userId: "user:ada", status: "active" },
+      ]);
+
+      const exposition = entity("exposition", {});
+      const participant = exposition.child("participant", {
+        load: (_exposition, id) => coll.findOne({ _id: id }),
+        relations: {
+          direct: {
+            localField: "userId",
+            foreignField: "userId",
+            foreignCollection: membersColl,
+            load: () => [],
+          },
+          user: {
+            localField: "userId",
+            foreignField: "_id",
+            foreignCollection: usersColl,
+            load: () => [],
+          },
+          chained: {
+            via: "user",
+            localField: "_id",
+            foreignField: "userId",
+            foreignCollection: membersColl,
+            load: () => [],
+          },
+        },
+      });
+      const set = permissions(participant, "participants", { list: action() });
+      for (const relation of ["direct", "chained"] as const) {
+        const scope = await createSystem({
+          permissions: [set],
+          providers: [
+            () => [
+              set.grant("list", {
+                on: ["exposition:X", ALL],
+                related: { [relation]: { status: "active" } },
+              }),
+            ],
+          ],
+        })
+          .context({ subject: { id: "user:lucas" } })
+          .scope("participants.list", "exposition:X");
+        assert(scope.ok);
+        assert(scope.query.stages, "expected stages");
+        assertEquals(await runPipeline(client, collName, scope.query.stages), [
+          "participant:ada",
+        ]);
+      }
+    } finally {
+      await dropQuietly(client, usersColl);
+      await dropQuietly(client, membersColl);
+    }
+  });
 });

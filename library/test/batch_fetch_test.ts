@@ -80,3 +80,81 @@ test("a failing loadMany denies every check of the batch", async () => {
     [false, false],
   );
 });
+
+test("cache: two entities of one name keep their own documents and rows", async () => {
+  const branch = (visible: boolean) =>
+    entity("item", {
+      load: (id) => ({ _id: id, visible }),
+      relations: {
+        readers: {
+          id: "readers",
+          localField: "_id",
+          foreignField: "itemId",
+          load: () => (visible ? [{ active: true }] : []),
+        },
+      },
+    });
+  const shown = permissions(branch(true), "shown", { read: action() });
+  const hidden = permissions(branch(false), "hidden", { read: action() });
+  for (const restriction of [
+    { where: { visible: true } },
+    { related: { readers: { active: true } } },
+  ]) {
+    const ctx = createSystem({
+      permissions: [shown, hidden],
+      providers: [
+        () => [
+          shown.grant("read", { on: ALL, ...restriction }),
+          hidden.grant("read", { on: ALL, ...restriction }),
+        ],
+      ],
+    }).context({ subject: { id: "user:me" } });
+    assertEquals((await ctx.check("shown.read", "item:1")).ok, true);
+    assertEquals((await ctx.check("hidden.read", "item:1")).ok, false);
+  }
+});
+
+test("cache: two paths never share a document, whatever their ids contain", async () => {
+  const file = entity("folder", {}).child("file", {
+    load: (folder, id) => ({ _id: id, open: folder === "folder:1" }),
+  });
+  const files = permissions(file, "files", { read: action() });
+  const ctx = createSystem({
+    permissions: [files],
+    providers: [
+      () => [{ key: "files.read", on: ["*", "*"], where: { open: true } }],
+    ],
+  }).context({ subject: { id: "user:me" } });
+  assertEquals((await ctx.check("files.read", "folder:1", "a::b")).ok, true);
+  assertEquals((await ctx.check("files.read", "folder:1::a", "b")).ok, false);
+
+  const own = file.grants("own", { keys: ["files.read"], for: () => [] });
+  const key = (...ids: string[]) =>
+    own.cacheKey?.({ id: "user:me" }, "files.read", ids);
+  assertEquals(key("folder:1", "a/b") === key("folder:1/a", "b"), false);
+});
+
+test("entity.grants: an answer given for one key is not reused for another", async () => {
+  const file = entity("file", { load: (id) => ({ _id: id }) });
+  const files = permissions(file, "files", {
+    read: action(),
+    update: action(),
+  });
+  const asked: string[] = [];
+  const ctx = createSystem({
+    permissions: [files],
+    providers: [
+      file.grants("byKey", {
+        keys: ["files.*"],
+        for: ({ key, ids: [id] }) => {
+          asked.push(key);
+          return key === "files.update" ? [{ key, on: [id] }] : [];
+        },
+      }),
+    ],
+  }).context({ subject: { id: "user:me" } });
+  assertEquals((await ctx.check("files.read", "file:1")).ok, false);
+  assertEquals((await ctx.check("files.update", "file:1")).ok, true);
+  assertEquals((await ctx.check("files.update", "file:1")).ok, true);
+  assertEquals(asked, ["files.read", "files.update"]);
+});

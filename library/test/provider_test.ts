@@ -305,3 +305,177 @@ test("a rejected grant never widens the projected fields of an accepted one", as
   assert(result.ok);
   assertEquals(result.doc, { _id: "post:1", title: "Hello" });
 });
+
+test("a provider that returns no list counts as failed, the others are still used", async () => {
+  for (const returned of [undefined, null, {}, { length: 1 }, "posts.read"]) {
+    const errors: ErrorEvent[] = [];
+    const sys = systemWith(
+      [
+        { name: "broken", fetch: () => returned as never },
+        { name: "good", fetch: () => [posts.grant("read", { on: "post:1" })] },
+      ],
+      { onError: (event) => errors.push(event) },
+    );
+    const ctx = sys.context({ subject });
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true);
+    const refused = await ctx.check("posts.read", "post:2");
+    assert(!refused.ok);
+    assertEquals(refused.reasons, [
+      "no matching grant",
+      "provider broken failed: expected a list of grants",
+    ]);
+    assertEquals(errors.length, 2);
+  }
+});
+
+test("a provider whose matches throws counts as failed, the others are still used", async () => {
+  const errors: ErrorEvent[] = [];
+  const sys = systemWith(
+    [
+      {
+        name: "broken",
+        matches: () => {
+          throw new Error("no table");
+        },
+        fetch: () => [posts.grant("read", { on: ALL })],
+      },
+      () => [posts.grant("read", { on: "post:1" })],
+    ],
+    { onError: (event) => errors.push(event) },
+  );
+  const ctx = sys.context({ subject });
+  assertEquals((await ctx.check("posts.read", "post:1")).ok, true);
+  assertEquals(await ctx.ask("posts.read", "post:2"), false);
+  const refused = await ctx.check("posts.read", "post:2");
+  assert(!refused.ok);
+  assert(refused.reasons.includes("provider broken failed: no table"));
+  assertEquals(errors.length, 3);
+});
+
+test("a provider may return any iterable of grants", async () => {
+  const grant = posts.grant("read", { on: "post:1" });
+  const failing = function* () {
+    yield grant;
+    throw new Error("cursor closed");
+  };
+  const returned = {
+    set: () => new Set([grant]),
+    generator: function* () {
+      yield grant;
+    },
+    values: () => new Map([["a", grant]]).values(),
+  };
+  for (const [kind, fetch] of Object.entries(returned)) {
+    const sys = systemWith([
+      { cacheKey: () => kind, fetch: fetch as never },
+      { name: "failing", fetch: failing as never },
+    ]);
+    const ctx = sys.context({ subject });
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true, kind);
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true, kind);
+    assertEquals((await ctx.check("posts.read", "post:2")).ok, false, kind);
+  }
+  const alone = systemWith([failing as never]).context({ subject });
+  assertEquals((await alone.check("posts.read", "post:1")).ok, false);
+});
+
+test("a grant that cannot be read is rejected alone, the valid ones are still read", async () => {
+  const cyclic: Record<string, unknown> = {};
+  cyclic.self = cyclic;
+  const base = { key: "posts.read", on: ["post:*"] };
+  const unreadable = {
+    "a key that throws": Object.defineProperty({ ...base }, "key", {
+      enumerable: true,
+      get() {
+        throw new Error("no key");
+      },
+    }),
+    "a condition that throws": {
+      ...base,
+      get where() {
+        throw new Error("no condition");
+      },
+    },
+    "a symbol as key": { ...base, key: Symbol("posts.read") },
+    "a symbol as id": { ...base, id: Symbol("id"), key: "posts.none" },
+    "a symbol in the target": { ...base, on: [Symbol("post:*")] },
+    "cyclic fields": { ...base, fields: cyclic },
+    "a cyclic condition": { ...base, where: cyclic },
+  };
+  const packs = permissions(post, "packs", {
+    pack: bundle([], {
+      expand: () => [...Object.values(unreadable), grant] as never,
+    }),
+  });
+  const grant = posts.grant("read", { on: "post:1" });
+  for (const [kind, odd] of Object.entries(unreadable)) {
+    const rejected: string[] = [];
+    const sys = systemWith([() => [odd as never, grant]], {
+      onGrantRejected: ({ reason }) => rejected.push(reason),
+    });
+    const ctx = sys.context({ subject });
+    assertEquals((await ctx.check("posts.read", "post:1")).ok, true, kind);
+    assertEquals((await ctx.check("posts.read", "post:2")).ok, false, kind);
+    assertEquals(rejected.length, 1, kind);
+    assertEquals(typeof sys.explain(odd as never), "string", kind);
+  }
+  const expanded = createSystem({
+    permissions: [posts, packs],
+    providers: [() => [packs.grant("pack", { on: ALL })]],
+  }).context({ subject });
+  assertEquals((await expanded.check("posts.read", "post:1")).ok, true);
+  assertEquals((await expanded.check("posts.read", "post:2")).ok, false);
+});
+
+test("a grant that is not an object is rejected alone, the valid ones are still read", async () => {
+  const rejected: string[] = [];
+  const sys = systemWith(
+    [
+      () => [
+        null as never,
+        undefined as never,
+        "posts.read" as never,
+        { key: "posts.unknown", payload: 1n },
+        posts.grant("read", { on: "post:1" }),
+      ],
+    ],
+    { onGrantRejected: ({ reason }) => rejected.push(reason) },
+  );
+  const ctx = sys.context({ subject });
+  assertEquals((await ctx.check("posts.read", "post:1")).ok, true);
+  assertEquals(await ctx.ask("posts.read", "post:2"), false);
+  assertEquals(new Set(rejected).size, 2);
+  assertEquals(sys.explain(null as never), "a grant must be an object");
+});
+
+test("a bundle whose expand fails keeps its includes and never blocks another grant", async () => {
+  const packs = permissions(post, "packs", {
+    read: action(),
+    pack: bundle(["read"], {
+      expand: ({ id }) => {
+        if (id === "broken") throw new Error("no catalogue");
+        return [null as never, posts.grant("update", { on: ALL })];
+      },
+    }),
+  });
+  const reasons: string[] = [];
+  const grants = [
+    { id: "broken", key: "packs.pack", on: ["post:1"] },
+    { id: "sound", key: "packs.pack", on: ["post:2"] },
+  ];
+  const sys = createSystem({
+    permissions: [posts, packs],
+    providers: [() => grants],
+    hooks: { onGrantRejected: ({ reason }) => reasons.push(reason) },
+  });
+  const ctx = sys.context({ subject });
+  assertEquals((await ctx.check("packs.read", "post:1")).ok, true);
+  assertEquals((await ctx.check("posts.update", "post:9")).ok, true);
+  assert(reasons.includes('expand of "packs.pack" failed: no catalogue'));
+
+  const boundary = sys.boundary(post, "post:1");
+  assertEquals(
+    boundary.refusal([grants[0]], grants[0])?.code,
+    "outside-boundary",
+  );
+});

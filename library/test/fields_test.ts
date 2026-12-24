@@ -143,3 +143,29 @@ test("fieldsProblem names the path of a string leaf", () => {
     "fields.a.b must be true or a nested selection",
   );
 });
+
+test("selectFields trims each item of a list given as the source", () => {
+  assertEquals(
+    selectFields([{ title: "a", role: "admin" }, [{ role: "admin" }]], {
+      title: true,
+    }),
+    [{ title: "a" }, [{}]],
+  );
+});
+
+test("widen never writes a field list into a shared prototype", () => {
+  const hostile = JSON.parse(
+    '{"__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}}}',
+  );
+  const shared: Record<string, unknown> = {};
+  try {
+    const merged = widen({ title: true }, hostile);
+    assertEquals(shared.polluted, undefined);
+    assertEquals(
+      merged !== "all" && selectFields({ title: "a", secret: "s" }, merged),
+      { title: "a" },
+    );
+  } finally {
+    Reflect.deleteProperty(Object.prototype, "polluted");
+  }
+});

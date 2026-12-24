@@ -7,6 +7,7 @@ import {
   createQueryOperation,
   createTester,
   EqualsOperation,
+  isScalar,
   NamedGroupOperation,
   numericalOperation,
   type Operation,
@@ -15,34 +16,70 @@ import {
   type QueryOperation,
   type Tester,
 } from "./core.ts";
-import { comparable, isArray, type Key } from "./utils.ts";
+import { isArray, type Key, orderOf, typed } from "./utils.ts";
 
-class $Ne extends BaseOperation<unknown> {
+// The exact opposite of a positive operator, whatever the array rules let that
+// operator see, a path with no value to try included.
+abstract class Opposite extends BaseOperation<unknown> {
   readonly propop = true;
-  // `declare` so no runtime initializer clobbers the value set by init().
-  declare private _test: Tester;
-  override init(): void {
-    this._test = createTester(this.params, this.options.compare);
-  }
+  declare protected _positive: Operation<unknown>;
   override reset(): void {
-    super.reset();
-    this.keep = true;
+    this._positive.reset();
+    this.done = false;
+    this.keep = !this._positive.keep;
   }
-  next(item: unknown): void {
-    if (this._test(item)) {
-      this.done = true;
-      this.keep = false;
-    }
+  next(item: unknown, key?: Key, owner?: unknown, element?: boolean): void {
+    if (this.done) return;
+    this._positive.next(item, key, owner, element);
+    this.keep = !this._positive.keep;
+    this.done = this._positive.done;
   }
 }
 
+class $Ne extends Opposite {
+  override init(): void {
+    this._positive = new EqualsOperation(
+      this.params,
+      this.owneryQuery,
+      this.options,
+    );
+  }
+}
+
+class $Nin extends Opposite {
+  override init(): void {
+    this._positive = new $In(
+      this.params,
+      this.owneryQuery,
+      this.options,
+      this.name,
+    );
+  }
+}
+
+class $Not extends Opposite {
+  override init(): void {
+    this._positive = createQueryOperation(
+      this.params as Query<unknown>,
+      this.owneryQuery,
+      this.options,
+    );
+  }
+}
+
+const LOGICAL: ReadonlySet<string> = new Set(["$and", "$or", "$nor"]);
+
 class $ElemMatch extends BaseOperation<Query<unknown>> {
   readonly propop = true;
+  declare private _onValues: boolean;
   declare private _queryOperation: QueryOperation<unknown>;
   override init(): void {
     if (!this.params || typeof this.params !== "object") {
       throw new Error(`Malformed query. $elemMatch must by an object.`);
     }
+    const [operator] = Object.keys(this.params);
+    this._onValues =
+      operator?.startsWith("$") === true && !LOGICAL.has(operator);
     this._queryOperation = createQueryOperation(
       this.params,
       this.owneryQuery,
@@ -53,48 +90,38 @@ class $ElemMatch extends BaseOperation<Query<unknown>> {
     super.reset();
     this._queryOperation.reset();
   }
-  next(item: unknown): void {
-    if (isArray(item)) {
-      for (let i = 0, { length } = item; i < length; i++) {
-        // Reset between elements: a passing element must satisfy ALL child ops on its own.
-        this._queryOperation.reset();
-
-        const child = item[i];
-        this._queryOperation.next(child, i, item, false);
-        this.keep = this.keep || this._queryOperation.keep;
+  next(
+    item: unknown,
+    key?: Key,
+    _owner?: unknown,
+    element?: boolean,
+  ): void {
+    if (element && typeof key === "number") return;
+    if (!isArray(item)) return;
+    for (let i = 0, { length } = item; i < length; i++) {
+      const child = item[i];
+      if (!this._onValues && isScalar(child)) continue;
+      // Reset between elements: a passing element must satisfy ALL child ops on its own.
+      this._queryOperation.reset();
+      this._queryOperation.next(child, String(i), item, true);
+      if (this._queryOperation.keep) {
+        this.keep = true;
+        this.done = true;
+        return;
       }
-      this.done = true;
-    } else {
-      this.done = false;
-      this.keep = false;
     }
-  }
-}
-
-class $Not extends BaseOperation<Query<unknown>> {
-  readonly propop = true;
-  declare private _queryOperation: QueryOperation<unknown>;
-  override init(): void {
-    this._queryOperation = createQueryOperation(
-      this.params,
-      this.owneryQuery,
-      this.options,
-    );
-  }
-  override reset(): void {
-    super.reset();
-    this._queryOperation.reset();
-  }
-  next(item: unknown, key?: Key, owner?: unknown, root?: boolean): void {
-    this._queryOperation.next(item, key, owner, root);
-    this.done = this._queryOperation.done;
-    this.keep = !this._queryOperation.keep;
   }
 }
 
 export class $Size extends BaseOperation<number> {
   readonly propop = true;
-  next(item: unknown): void {
+  next(
+    item: unknown,
+    key?: Key,
+    _owner?: unknown,
+    element?: boolean,
+  ): void {
+    if (element && typeof key === "number") return;
     if (isArray(item) && item.length === this.params) {
       this.done = true;
       this.keep = true;
@@ -164,7 +191,7 @@ class $In extends BaseOperation<unknown> {
       return createTester(value, this.options.compare);
     });
   }
-  next(item: unknown, _key?: Key, _owner?: unknown): void {
+  next(item: unknown): void {
     let done = false;
     let success = false;
     for (let i = 0, { length } = this._testers; i < length; i++) {
@@ -181,59 +208,16 @@ class $In extends BaseOperation<unknown> {
   }
 }
 
-class $Nin extends BaseOperation<unknown> {
-  readonly propop = true;
-  private _in: $In;
-  constructor(
-    params: unknown,
-    ownerQuery: unknown,
-    options: Options,
-    name: string,
-  ) {
-    super(params, ownerQuery, options, name);
-    this._in = new $In(params, ownerQuery, options, name);
-  }
-  next(item: unknown, key?: Key, owner?: unknown, root?: boolean): void {
-    this._in.next(item, key, owner);
-
-    if (isArray(owner) && !root) {
-      if (this._in.keep) {
-        this.keep = false;
-        this.done = true;
-      } else if (key == owner.length - 1) {
-        this.keep = true;
-        this.done = true;
-      }
-    } else {
-      this.keep = !this._in.keep;
-      this.done = true;
-    }
-  }
-  override reset(): void {
-    super.reset();
-    this._in.reset();
-  }
-}
-
 class $Exists extends BaseOperation<boolean> {
   readonly propop = true;
-  next(
-    _item: unknown,
-    key?: Key,
-    owner?: unknown,
-    _root?: boolean,
-    leaf?: boolean,
-  ): void {
-    if (!leaf) {
+  override reset(): void {
+    this.done = false;
+    this.keep = !this.params;
+  }
+  next(_item: unknown, key?: Key, owner?: unknown): void {
+    if (owner != null && Object.hasOwn(owner, key as PropertyKey)) {
+      this.keep = Boolean(this.params);
       this.done = true;
-      this.keep = !this.params;
-    } else if (
-      owner != null &&
-      Object.prototype.hasOwnProperty.call(owner, key as PropertyKey) ===
-        this.params
-    ) {
-      this.done = true;
-      this.keep = true;
     }
   }
 }
@@ -256,8 +240,8 @@ class $And extends NamedGroupOperation {
 
     assertGroupNotEmpty(params);
   }
-  next(item: unknown, key?: Key, owner?: unknown, root?: boolean): void {
-    this.childrenNext(item, key, owner, root ?? false);
+  next(item: unknown, key?: Key, owner?: unknown, element?: boolean): void {
+    this.childrenNext(item, key, owner, element ?? false);
   }
 }
 
@@ -273,12 +257,17 @@ class $All extends NamedGroupOperation {
       params,
       owneryQuery,
       options,
-      params.map((query) => createQueryOperation(query, owneryQuery, options)),
+      params.map((query) =>
+        containsOperation(query, options)
+          ? createQueryOperation(query, owneryQuery, options)
+          : new EqualsOperation(query, owneryQuery, options),
+      ),
       name,
     );
   }
-  next(item: unknown, key?: Key, owner?: unknown, root?: boolean): void {
-    this.childrenNext(item, key, owner, root ?? false);
+  next(item: unknown, key?: Key, owner?: unknown, element?: boolean): void {
+    if (this.children.length === 0) return;
+    this.childrenNext(item, key, owner, element ?? false);
   }
 }
 
@@ -332,35 +321,16 @@ export const $in = (
   name: string,
 ): $In => new $In(params, owneryQuery, options, name);
 
-export const $lt = numericalOperation(
-  (params) => (b) => b != null && (b as number) < (params as number),
-);
-export const $lte = numericalOperation(
-  (params) => (b) =>
-    b === params || (b != null && (b as number) <= (params as number)),
-);
-export const $gt = numericalOperation(
-  (params) => (b) => b != null && (b as number) > (params as number),
-);
-export const $gte = numericalOperation(
-  (params) => (b) =>
-    b === params || (b != null && (b as number) >= (params as number)),
-);
+const ordered = (accepts: (order: number) => boolean) =>
+  numericalOperation((bound) => (value) => {
+    const order = orderOf(value, bound);
+    return order !== undefined && accepts(order);
+  });
 
-export const $mod = (
-  modParams: number[],
-  owneryQuery: Query<unknown>,
-  options: Options,
-): EqualsOperation<unknown> => {
-  const [mod, equalsValue] = modParams;
-  return new EqualsOperation(
-    // EqualsOperation accepts a Tester; cast retains that contract.
-    ((b: unknown) =>
-      (comparable(b) as number) % mod === equalsValue) as unknown,
-    owneryQuery,
-    options,
-  );
-};
+export const $lt = ordered((order) => order < 0);
+export const $lte = ordered((order) => order <= 0);
+export const $gt = ordered((order) => order > 0);
+export const $gte = ordered((order) => order >= 0);
 
 export const $exists = (
   params: boolean,
@@ -388,12 +358,14 @@ export const $not = (
 ): $Not => new $Not(params as Query<unknown>, owneryQuery, options, name);
 
 const typeAliases: Record<string, (v: unknown) => boolean> = {
-  number: (v) => typeof v === "number",
+  number: (v) => typed(v).type === "number",
   string: (v) => typeof v === "string",
   bool: (v) => typeof v === "boolean",
   array: (v) => Array.isArray(v),
   null: (v) => v === null,
-  timestamp: (v) => v instanceof Date,
+  date: (v) => v instanceof Date,
+  objectId: (v) => typed(v).type === "id",
+  object: (v) => typed(v).type === "object",
 };
 
 export const $type = (

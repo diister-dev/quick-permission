@@ -339,6 +339,9 @@ export function createSystem<
     ...compiled,
     context(bound) {
       const { subject, ...defaults } = bound;
+      if (typeof subject?.id !== "string") {
+        throw new Error("context: the subject needs a string id");
+      }
       const session: Session = { loader: createLoader(), cache: new Map() };
 
       const decide = (
@@ -347,8 +350,13 @@ export function createSystem<
         perCall?: CheckOptions,
       ): Promise<Decision> =>
         evaluator.decide(
-          { model, ids, facts: { subject, ids, ...defaults, ...perCall } },
+          { model, ids, facts: { ...defaults, ...perCall, subject, ids } },
           session,
+        );
+
+      const fits = (model: KeyModel, ids: readonly unknown[]): boolean =>
+        ids.every((id, index) =>
+          index < model.path.length ? typeof id === "string" : id === undefined,
         );
 
       const padded = (model: KeyModel, ids: readonly unknown[]): string[] =>
@@ -370,8 +378,11 @@ export function createSystem<
           const model = modelOf(key);
           const size = model.path.length;
           const ids = args.slice(0, size);
-          const perCall = args[size] as CheckOptions | undefined;
-          if (ids.length !== size || !ids.every(isConcrete)) {
+          const perCall = (args[size] ?? undefined) as CheckOptions | undefined;
+          const surplus =
+            args.slice(size + 1).some((extra) => extra !== undefined) ||
+            (perCall !== undefined && !isRecord(perCall));
+          if (surplus || ids.length !== size || !ids.every(isConcrete)) {
             return {
               ok: false,
               reasons: [
@@ -391,24 +402,22 @@ export function createSystem<
 
         async could(key, ...ids) {
           const model = modelOf(key);
+          if (!fits(model, ids)) return false;
           return (await decide(model, padded(model, ids))).ok;
         },
 
         async reach(key, ...ids) {
           const model = modelOf(key);
+          if (!fits(model, ids)) return "none";
           const requested = padded(model, ids);
           const decision = await decide(model, requested);
           if (!decision.ok) return "none";
           if (requested.every(isConcrete)) return "all";
-          const open =
+          return decision.open &&
             !decision.undecided &&
-            decision.unlistable === undefined &&
-            planOf(decision.alternatives).alternatives.every(
-              (alternative) =>
-                alternative.where === undefined &&
-                alternative.through === undefined,
-            );
-          return open ? "all" : "some";
+            decision.unlistable === undefined
+            ? "all"
+            : "some";
         },
 
         async scope(key, ...parents) {
@@ -439,6 +448,12 @@ export function createSystem<
               ],
             };
           }
+          if (decision.alternatives.length === 0) {
+            return {
+              ok: false,
+              reasons: [`no grant of "${key}" can filter the rows of a list`],
+            };
+          }
           const plan = planOf(decision.alternatives);
           const read =
             model.read === undefined ? undefined : modelOf(model.read);
@@ -457,8 +472,8 @@ export function createSystem<
               decide(model, row),
               read === undefined ? undefined : decide(read, row),
             ]);
-            const fields = rights ?? covered;
-            if (!covered.ok || !fields.ok) return denied();
+            if (!covered.ok || rights?.ok === false) return denied();
+            const fields = rights && "doc" in rights ? rights : covered;
             return "doc" in fields ? (fields.doc ?? doc) : doc;
           };
 

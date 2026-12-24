@@ -131,7 +131,9 @@ test("conditions: a field condition becomes a row filter instead of a refusal", 
   assertEquals(await ada.reach("notes.list"), "some");
   const mine = await ada.scope("notes.list");
   assert(mine.ok);
-  assertEquals(mine.query.filter, { authorId: "user:1" });
+  assertEquals(mine.query.filter, {
+    authorId: { $eq: "user:1", $not: { $type: "array" } },
+  });
   assertEquals(
     (await mine.projectAll(space.all)).map((doc) => doc._id),
     ["note:1", "note:3"],
@@ -140,7 +142,9 @@ test("conditions: a field condition becomes a row filter instead of a refusal", 
   const bob = system.context({ subject: { id: "user:2" } });
   const editable = await bob.scope("notes.update");
   assert(editable.ok);
-  assertEquals(editable.query.filter, { readers: "user:2" });
+  assertEquals(editable.query.filter, {
+    readers: { $elemMatch: { $eq: "user:2" } },
+  });
   assertEquals(
     (await bob.check("notes.update", "note:1", { input: {} })).ok,
     true,
@@ -424,7 +428,7 @@ test("resource grants: an entity provides the grants of its own documents", asyn
   assertEquals((await bob.check("folders.read", "folder:2")).ok, false);
   assertEquals(await bob.could("folders.read"), false);
   assertEquals(loads, []);
-  assertEquals(calls, 2);
+  assertEquals(calls, 5);
 
   const ada = system.context({ subject: { id: "user:1" } });
   assertEquals(

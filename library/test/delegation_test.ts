@@ -1,7 +1,47 @@
 import { test } from "node:test";
-import { ALL, type Boundary, createSystem, type Grant } from "../mod.ts";
+import {
+  ALL,
+  action,
+  type Boundary,
+  bundle,
+  compilePermissions,
+  createSystem,
+  entity,
+  type Grant,
+  permissions,
+} from "../mod.ts";
 import { assertEquals, assertThrows } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
+
+test("a key reached by many bundles is judged once, and still refused", () => {
+  const thing = entity("thing", { load: (id) => ({ _id: id }) });
+  const levels = Array.from({ length: 9 }, (_, level) => level);
+  const below = (level: number) =>
+    level === 0 ? ["read", "update"] : [`a${level - 1}`, `b${level - 1}`];
+  const things = permissions(thing, "things", {
+    read: action(),
+    update: action(),
+    ...Object.fromEntries(
+      levels.flatMap((level) => [
+        [`a${level}`, bundle(below(level))],
+        [`b${level}`, bundle(below(level))],
+      ]),
+    ),
+  });
+  const { delegation } = compilePermissions([things]);
+  const asked: Grant = { key: "things.a8", on: ["thing:1"] };
+  const held: Grant = { key: "things.a8", on: ["thing:*"] };
+  const judged: string[] = [];
+  const reserved = (key: string) => judged.push(key) < 0;
+  assertEquals(delegation.refusal([held], asked, { reserved }), null);
+  assertEquals(judged.length, new Set(judged).size);
+  assertEquals(
+    delegation.refusal([held], asked, {
+      reserved: (key) => key === "things.update",
+    })?.code,
+    "reserved",
+  );
+});
 
 const EXPO = "exposition:1";
 const OTHER_EXPO = "exposition:2";
@@ -325,6 +365,57 @@ test("delegation: malformed, unknown and reserved keys are refused", () => {
       (key) => key.startsWith("expositions.security."),
     ),
     "reserved",
+  );
+});
+
+test("delegation: a reserved key cannot travel inside a bundle", () => {
+  const { system, sets, organizer, expoBoundary } = setup();
+  const reserved = (key: string) => key === "expositions.participants.delete";
+  const asked = sets.expositions.grant("manage", { on: EXPO });
+  const refusal = system.delegation.refusal(organizer, asked, { reserved });
+  assertEquals(refusal?.code, "reserved");
+  assertEquals(
+    refusal?.reason,
+    '"expositions.manage" includes "expositions.participants.delete", which cannot be delegated',
+  );
+  assertEquals(expoBoundary.within(organizer, [asked], { reserved }).kept, []);
+  assertEquals(
+    system.delegation.refusal(
+      organizer,
+      sets.participants.grant("list", { on: [EXPO, ALL] }),
+      { reserved },
+    ),
+    null,
+  );
+});
+
+test("delegation: what a bundle's expand adds must be held too", () => {
+  const file = entity("file", {});
+  const files = permissions(file, "files", {
+    read: action(),
+    delete: action(),
+    pack: bundle(["read"], {
+      expand: ({ on, payload }) =>
+        ((payload as { also?: string[] } | undefined)?.also ?? []).map(
+          (key) => ({ key, on }),
+        ),
+    }),
+  });
+  const { delegation } = compilePermissions([files]);
+  const held = files.grant("pack", { on: ALL });
+  const widened = files.grant("pack", {
+    on: "file:1",
+    payload: { also: ["files.delete"] },
+  });
+  assertEquals(delegation.refusal([held], widened)?.code, "not-held");
+  assertEquals(delegation.covers(held, widened), false);
+  assertEquals(
+    delegation.covers(held, files.grant("pack", { on: "file:1" })),
+    true,
+  );
+  assertEquals(
+    delegation.refusal([held, files.grant("delete", { on: ALL })], widened),
+    null,
   );
 });
 

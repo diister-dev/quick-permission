@@ -1,3 +1,4 @@
+import { deepEqual } from "../condition.ts";
 import type { Condition } from "../grant.ts";
 
 export type RelationInfo = {
@@ -39,17 +40,56 @@ export function isUnrestricted(alternative: Alternative): boolean {
   );
 }
 
+function sameAlternative(a: Alternative, b: Alternative): boolean {
+  const left = a.through ?? [];
+  const right = b.through ?? [];
+  return (
+    deepEqual(a.where, b.where) &&
+    left.length === right.length &&
+    left.every(
+      (step, index) =>
+        step.relation.id === right[index].relation.id &&
+        deepEqual(step.where, right[index].where),
+    )
+  );
+}
+
+function signatureOf(value: unknown): string {
+  if (typeof value === "string") return `${value.length}"${value}`;
+  if (typeof value === "bigint") return `${value}n`;
+  if (value === null || typeof value !== "object") return String(value);
+  if (Object.getPrototypeOf(value) !== Object.prototype) {
+    if (Array.isArray(value)) return `[${value.map(signatureOf).join()}]`;
+    if (value instanceof Date) return `date ${value.getTime()}`;
+    if (value instanceof RegExp) return `pattern ${value}`;
+    if ("toHexString" in value && typeof value.toHexString === "function") {
+      return `id ${value.toHexString()}`;
+    }
+  }
+  let fields = "";
+  const record = value as Readonly<Record<string, unknown>>;
+  for (const field of Object.keys(record)) {
+    fields += `${field.length}"${field}:${signatureOf(record[field])},`;
+  }
+  return `{${fields}}`;
+}
+
+function alternativeKey({ where, through }: Alternative): string {
+  if (through === undefined) return signatureOf(where);
+  const steps = through.map((step) => [step.relation.id, step.where]);
+  return signatureOf([where, ...steps]);
+}
+
 export function planOf(alternatives: readonly Alternative[]): Plan {
   if (alternatives.some(isUnrestricted)) return EVERYTHING;
-  const seen = new Set<string>();
+  const alike = new Map<string, Alternative[]>();
   const distinct: Alternative[] = [];
   for (const alternative of alternatives) {
-    const signature = JSON.stringify([
-      alternative.where ?? null,
-      (alternative.through ?? []).map((step) => [step.relation.id, step.where]),
-    ]);
-    if (seen.has(signature)) continue;
-    seen.add(signature);
+    const signature = alternativeKey(alternative);
+    const known = alike.get(signature);
+    if (known?.some((other) => sameAlternative(other, alternative))) continue;
+    if (known) known.push(alternative);
+    else alike.set(signature, [alternative]);
     distinct.push(alternative);
   }
   return { alternatives: distinct };

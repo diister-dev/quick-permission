@@ -44,8 +44,6 @@ type Waiting = {
 
 type Scheduler = (flush: () => void) => void;
 
-const SEPARATOR = "::";
-
 const immediate = (
   globalThis as { readonly setImmediate?: (callback: () => void) => unknown }
 ).setImmediate;
@@ -55,13 +53,27 @@ const afterMicrotasks: Scheduler =
     ? (flush) => void immediate(flush)
     : (flush) => void setTimeout(flush, 0);
 
-function keyOf(scope: string, ids: readonly string[]): string {
-  return `${scope}${SEPARATOR}${ids.join(SEPARATOR)}`;
+type Kept<S extends object, V> = Map<S, Map<string, Promise<V>>>;
+
+function keptFor<S extends object, V>(
+  kept: Kept<S, V>,
+  source: S,
+): Map<string, Promise<V>> {
+  let ofSource = kept.get(source);
+  if (!ofSource) {
+    ofSource = new Map();
+    kept.set(source, ofSource);
+  }
+  return ofSource;
+}
+
+export function pathKey(ids: readonly string[]): string {
+  return ids.length === 1 ? ids[0] : JSON.stringify(ids);
 }
 
 export function createLoader(schedule: Scheduler = afterMicrotasks): Loader {
-  const documents = new Map<string, Promise<unknown>>();
-  const relatedRows = new Map<string, Promise<readonly unknown[]>>();
+  const documents: Kept<DocumentSource, unknown> = new Map();
+  const relatedRows: Kept<RelatedSource, readonly unknown[]> = new Map();
   const loads = new Map<string, number>();
   const batches = new Map<DocumentSource, Waiting[]>();
 
@@ -114,32 +126,34 @@ export function createLoader(schedule: Scheduler = afterMicrotasks): Loader {
 
   return {
     document(source, ids) {
-      const key = keyOf(source.name, ids);
-      const known = documents.get(key);
+      const key = pathKey(ids);
+      const kept = keptFor(documents, source);
+      const known = kept.get(key);
       if (known) return known;
       loads.set(source.name, (loads.get(source.name) ?? 0) + 1);
       const pending = source.loadMany
         ? enqueue(source, source.loadMany, ids)
         : loadOne(source, ids);
-      documents.set(key, pending);
+      kept.set(key, pending);
       return pending;
     },
 
     related(source, doc, ids) {
-      const key = keyOf(source.id, ids);
-      const known = relatedRows.get(key);
+      const key = pathKey(ids);
+      const kept = keptFor(relatedRows, source);
+      const known = kept.get(key);
       if (known) return known;
       const pending = Promise.resolve(source.load(doc, ...ids));
-      relatedRows.set(key, pending);
+      kept.set(key, pending);
       return pending;
     },
 
     seedDocument(source, ids, doc) {
-      documents.set(keyOf(source.name, ids), Promise.resolve(doc));
+      keptFor(documents, source).set(pathKey(ids), Promise.resolve(doc));
     },
 
     seedRelated(source, ids, rows) {
-      relatedRows.set(keyOf(source.id, ids), Promise.resolve(rows));
+      keptFor(relatedRows, source).set(pathKey(ids), Promise.resolve(rows));
     },
 
     counters: () => Object.fromEntries(loads),

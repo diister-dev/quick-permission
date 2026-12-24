@@ -1,0 +1,325 @@
+import { test } from "node:test";
+import {
+  ALL,
+  action,
+  bundle,
+  type Condition,
+  createSystem,
+  defineRule,
+  entity,
+  external,
+  type Grant,
+  list,
+  memory,
+  permissions,
+  type RefConvention,
+  typedRefs,
+} from "../mod.ts";
+import { assert, assertEquals } from "./+assert.ts";
+
+type Workspace = { _id: string; archived: boolean };
+type Page = {
+  _id: string;
+  workspaceId: string;
+  status: string;
+  title: string;
+  secret: string;
+};
+
+const W1 = "workspace:w1";
+const workspaceRows: Workspace[] = [{ _id: W1, archived: false }];
+const pageRows: Page[] = [
+  page("page:a1", W1, "draft"),
+  page("page:a2", W1, "published"),
+  page("page:b1", W1, "published"),
+  page("page:other", "workspace:w2", "published"),
+];
+
+function page(_id: string, workspaceId: string, status: string): Page {
+  return { _id, workspaceId, status, title: `Title of ${_id}`, secret: "s3" };
+}
+
+const workspace = entity("workspace", {
+  load: (id) => workspaceRows.find((row) => row._id === id),
+});
+const pageEntity = workspace.child("page", {
+  load: (workspaceId, id) =>
+    pageRows.find((row) => row._id === id && row.workspaceId === workspaceId),
+});
+const pages = permissions(pageEntity, "pages", {
+  create: action({ on: "parent" }),
+  read: action({ fields: "doc" }),
+  update: action({ fields: "input" }),
+  list: list("read"),
+});
+
+function contextWith(...grants: Grant[]) {
+  return createSystem({
+    permissions: [pages],
+    providers: [() => grants],
+    storage: memory(),
+  }).context({ subject: { id: "account:ada" } });
+}
+
+test("check: a condition is refused on a document that does not exist", async () => {
+  const notDraft = contextWith(
+    pages.grant("update", {
+      on: [W1, ALL],
+      where: { status: { $ne: "draft" } },
+    }),
+  );
+  assertEquals((await notDraft.check("pages.update", W1, "page:a2")).ok, true);
+  assertEquals(
+    (await notDraft.check("pages.update", W1, "page:none")).ok,
+    false,
+  );
+  assertEquals(
+    (await notDraft.check("pages.update", W1, "page:other")).ok,
+    false,
+  );
+});
+
+test("check: a condition is refused on a parent that does not exist", async () => {
+  const active = contextWith(
+    pages.grant("create", {
+      on: ALL,
+      parents: { workspace: { archived: { $ne: true } } },
+    }),
+  );
+  assertEquals((await active.check("pages.create", W1)).ok, true);
+  assertEquals(
+    (await active.check("pages.create", "workspace:none")).ok,
+    false,
+  );
+});
+
+test("scope: a grant on a part of the ids lists only these rows", async () => {
+  const some = contextWith(pages.grant("list", { on: [W1, "page:a*"] }));
+  const scope = await some.scope("pages.list", W1);
+  assert(scope.ok);
+  assertEquals(
+    pageRows.filter((row) => scope.query(row)).map((row) => row._id),
+    ["page:a1", "page:a2"],
+  );
+  assertEquals(await some.reach("pages.list", W1), "some");
+  assertEquals((await some.check("pages.read", W1, "page:b1")).ok, false);
+});
+
+test("scope: a partial target the convention cannot express is refused", async () => {
+  const { prefixOf: _prefixOf, ...withoutPrefix } = typedRefs;
+  const refs: RefConvention = withoutPrefix;
+  const note = entity("note", { refs, load: (id) => ({ _id: id }) });
+  const notes = permissions(note, "notes", { list: action() });
+  const ctx = createSystem({
+    permissions: [notes],
+    providers: [() => [notes.grant("list", { on: "note:a*" })]],
+  }).context({ subject: { id: "account:ada" } });
+  assertEquals((await ctx.scope("notes.list")).ok, false);
+  assertEquals(await ctx.reach("notes.list"), "some");
+  assertEquals((await ctx.check("notes.list", "note:a1")).ok, true);
+});
+
+test("scope: a grant no list can filter is dropped and reported, the others stay", async () => {
+  const { prefixOf: _prefixOf, ...withoutPrefix } = typedRefs;
+  const refs: RefConvention = withoutPrefix;
+  const note = entity("note", { refs, load: (id) => ({ _id: id }) });
+  const notes = permissions(note, "notes", { list: action() });
+  const partial = notes.grant("list", { id: "partial", on: "note:a*" });
+  const rejected: (string | undefined)[] = [];
+  const contextOf = (...others: Grant[]) =>
+    createSystem({
+      permissions: [notes],
+      providers: [() => [partial, ...others]],
+      hooks: { onGrantRejected: ({ grant }) => rejected.push(grant.id) },
+    }).context({ subject: { id: "account:ada" } });
+
+  const all = contextOf(notes.grant("list", { id: "all", on: ALL }));
+  const every = await all.scope("notes.list");
+  assert(every.ok);
+  assertEquals(every.query, { filter: {}, stages: null });
+  assertEquals(every.grants, ["all"]);
+  assertEquals(await all.reach("notes.list"), "all");
+  assertEquals(rejected, ["partial"]);
+
+  const pinned = contextOf(notes.grant("list", { id: "one", on: "note:b" }));
+  const one = await pinned.scope("notes.list");
+  assert(one.ok);
+  assertEquals(one.query.filter, { _id: "note:b" });
+  assertEquals(await pinned.reach("notes.list"), "some");
+});
+
+test("scope: rows that are no condition cost their grant, not the list", async () => {
+  const malformed = [
+    () => ({ org: undefined }),
+    () => ({ $where: "true" }),
+    () => new Map([["org", "acme"]]),
+    () => new Date(0),
+    () => [],
+    async () => ({ org: "acme" }),
+  ];
+  for (const rows of malformed) {
+    const note = entity("note", { load: (id) => ({ _id: id }) });
+    const notes = permissions(note, "notes", {
+      list: action({
+        rules: [
+          defineRule({
+            name: "own",
+            when: "own",
+            perDocument: true,
+            check: () => true,
+            rows: rows as never,
+          }),
+        ],
+      }),
+    });
+    const ruled = { key: "notes.list", on: ["note:*"], when: ["own"] };
+    const contextOf = (...grants: Grant[]) =>
+      createSystem({
+        permissions: [notes],
+        providers: [() => grants],
+      }).context({ subject: { id: "account:ada" } });
+    assertEquals((await contextOf(ruled).scope("notes.list")).ok, false);
+    const beside = await contextOf(ruled, {
+      key: "notes.list",
+      on: ["note:b"],
+    }).scope("notes.list");
+    assert(beside.ok);
+    assertEquals(beside.query.filter, { _id: "note:b" });
+  }
+});
+
+test("grant: a Map or a Date is not an empty condition", async () => {
+  const map = new Map([["status", "draft"]]);
+  const odd = [
+    { where: map },
+    { where: new Date(0) },
+    { parents: new Map([["workspace", { archived: false }]]) },
+    { parents: { workspace: map } },
+  ];
+  for (const restriction of odd) {
+    const grant = { key: "pages.list", on: [W1, "page:*"], ...restriction };
+    const ctx = contextWith(grant as unknown as Grant);
+    assertEquals((await ctx.check("pages.list", W1, "page:a1")).ok, false);
+  }
+});
+
+test("reach: a grant on one parent does not reach every parent", async () => {
+  const pinned = [
+    pages.grant("read", { on: [W1, ALL] }),
+    pages.grant("create", { on: W1 }),
+  ];
+  const one = contextWith(...pinned);
+  assertEquals(await one.reach("pages.read"), "some");
+  assertEquals(await one.reach("pages.read", W1), "all");
+  assertEquals(await one.reach("pages.create"), "some");
+  assertEquals(await one.reach("pages.create", W1), "all");
+
+  const every = contextWith(
+    ...pinned,
+    pages.grant("read", { on: ALL }),
+    pages.grant("create", { on: ALL }),
+  );
+  assertEquals(await every.reach("pages.read"), "all");
+  assertEquals(await every.reach("pages.create"), "all");
+});
+
+test("check: a list given as the input is reduced to the granted fields", async () => {
+  const ctx = contextWith(
+    pages.grant("update", { on: [W1, ALL], fields: { title: true } }),
+  );
+  const result = await ctx.check("pages.update", W1, "page:a1", {
+    input: [{ title: "New", status: "published" }],
+  });
+  assert(result.ok);
+  assertEquals(result.input, [{ title: "New" }]);
+});
+
+test("project: a list grant keeps its field list when read projects nothing", async () => {
+  const files = permissions(pageEntity, "files", {
+    read: action(),
+    list: list("read"),
+  });
+  const ctx = createSystem({
+    permissions: [files],
+    providers: [
+      () => [files.grant("list", { on: [W1, ALL], fields: { title: true } })],
+    ],
+  }).context({ subject: { id: "account:ada" } });
+  const scope = await ctx.scope("files.list", W1);
+  assert(scope.ok);
+  assertEquals(await scope.project(pageRows[0]), { title: "Title of page:a1" });
+});
+
+test("grant: a malformed condition on a parent never reaches the parent's list", async () => {
+  const room = entity("room", { load: (id) => ({ _id: id, n: "x" }) });
+  const desk = room.child("desk", { load: (_room, id) => ({ _id: id }) });
+  const rooms = permissions(room, "rooms", { list: action() });
+  const desks = permissions(desk, "desks", {
+    create: action({ on: "parent" }),
+    open: bundle(["create", external("rooms.list")], { on: "parent" }),
+  });
+  const scopeOf = async (condition: Condition) => {
+    const ctx = createSystem({
+      permissions: [rooms, desks],
+      providers: [
+        () => [
+          { key: "desks.open", on: ["room:*"], parents: { room: condition } },
+          { key: "rooms.list", on: ["room:1"] },
+        ],
+      ],
+    }).context({ subject: { id: "account:ada" } });
+    const scope = await ctx.scope("rooms.list");
+    assert(scope.ok);
+    return scope.query.filter;
+  };
+  assertEquals(await scopeOf({ n: { $in: "x" } }), { _id: "room:1" });
+  assertEquals(await scopeOf({ n: "x" }), {
+    $or: [{ _id: "room:1" }, { n: "x" }],
+  });
+});
+
+test("scope: a pattern reaches the query as it was written", async () => {
+  const note = entity("note", { load: (id) => ({ _id: id, text: "É\n" }) });
+  const notes = permissions(note, "notes", { list: action() });
+  const patterns = [
+    { $regex: "\\u00c9$" },
+    { $regex: "^[\\w-\\.]+@", $options: "i" },
+    /(?<=a+)b/g,
+    /^a.b$/s,
+    { $not: /\s/ },
+    { $eq: /x/ },
+  ];
+  for (const text of patterns) {
+    const ctx = createSystem({
+      permissions: [notes],
+      providers: [() => [notes.grant("list", { on: ALL, where: { text } })]],
+    }).context({ subject: { id: "account:ada" } });
+    const scope = await ctx.scope("notes.list");
+    assert(scope.ok);
+    assertEquals(scope.query, { filter: { text }, stages: null });
+  }
+});
+
+test("an empty reference stands for nothing", async () => {
+  assertEquals(typedRefs.covers("", "page:a1"), false);
+  assertEquals(typedRefs.overlaps(W1, ""), false);
+  assertEquals(typedRefs.overlaps("page:*", ""), false);
+  const ctx = contextWith(pages.grant("list", { on: [W1, ALL] }));
+  assertEquals(await ctx.could("pages.list", ""), false);
+  assertEquals((await ctx.scope("pages.list", "")).ok, false);
+});
+
+test("grant: a wildcard is one star at the end, anything else is refused", async () => {
+  for (const segment of ["page:**", "page:a**", "page:*a", "page:a*b", "**"]) {
+    const odd: Grant = { key: "pages.list", on: [W1, segment] };
+    const ctx = contextWith(odd);
+    assertEquals((await ctx.check("pages.list", W1, "page:a1")).ok, false);
+    assertEquals((await ctx.scope("pages.list", W1)).ok, false);
+    assertEquals(await ctx.reach("pages.list", W1), "none");
+    const system = createSystem({ permissions: [pages] });
+    const every: Grant = { key: "pages.list", on: [W1, "page:*"] };
+    assertEquals(system.delegation.covers(odd, every), false);
+    assertEquals(system.delegation.refusal([every], odd)?.code, "invalid");
+    assertEquals(typedRefs.covers(segment, "page:*"), false);
+  }
+});

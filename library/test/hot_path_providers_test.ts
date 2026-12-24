@@ -8,7 +8,7 @@ import {
   type GrantProvider,
   permissions,
 } from "../mod.ts";
-import { assertEquals, assertRejects } from "./+assert.ts";
+import { assertEquals } from "./+assert.ts";
 
 const subject = { id: "user:u1" };
 
@@ -77,7 +77,7 @@ test("a provider skipped by key or target type is never called", async () => {
   assertEquals(calls, ["all"]);
 });
 
-test("a throwing key matcher still rejects the check", async () => {
+test("a throwing key matcher refuses the check, it does not throw", async () => {
   const sys = createSystem({
     permissions: [posts],
     providers: [
@@ -89,9 +89,11 @@ test("a throwing key matcher still rejects the check", async () => {
       },
     ],
   });
-  await assertRejects(() =>
-    sys.context({ subject }).check("posts.read", "post:1"),
-  );
+  const answer = await sys.context({ subject }).check("posts.read", "post:1");
+  assertEquals(answer, {
+    ok: false,
+    reasons: ["no matching grant", "provider provider#0 failed: matcher broke"],
+  });
 });
 
 test("a cached provider result is expanded once per context", async () => {

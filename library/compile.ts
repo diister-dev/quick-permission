@@ -1,4 +1,10 @@
-import { type Condition, conditionProblem, isRecord } from "./condition.ts";
+import {
+  type Condition,
+  conditionProblem,
+  isCondition,
+  isRecord,
+} from "./condition.ts";
+import { shapeProblem } from "./condition-shape.ts";
 import type { Catalogue, EntityModel, KeyModel } from "./engine/model.ts";
 import { type FieldSelection, fieldsProblem } from "./fields.ts";
 import type { Grant } from "./grant.ts";
@@ -28,6 +34,7 @@ export type Rejection = {
   readonly reason: string;
   readonly provider?: string;
   readonly via?: string;
+  readonly error?: unknown;
 };
 
 export type Expanded = { readonly grant: ValidGrant; readonly depth: number };
@@ -48,6 +55,7 @@ export interface Compiled {
     wanted?: (key: string) => boolean,
   ): readonly Expanded[];
   leadsTo(key: string): (candidate: string) => boolean;
+  expandsFreely(key: string): boolean;
   ancestors(key: string): readonly string[];
   reached(key: string): readonly string[];
 }
@@ -65,6 +73,26 @@ const RETIRED = {
 const NO_REPORT = (): void => {};
 const EVERY_KEY = (): boolean => true;
 const NO_GRANTS: readonly Grant[] = [];
+
+export function listOfGrants(value: unknown): readonly Grant[] {
+  if (Array.isArray(value)) return value;
+  if (isRecord(value) && Symbol.iterator in value) {
+    return [...(value as unknown as Iterable<Grant>)];
+  }
+  throw new Error("expected a list of grants");
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function keyOf(grant: unknown): unknown {
+  try {
+    return isRecord(grant) ? grant.key : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 function isStringList(value: unknown): value is readonly string[] {
   return (
@@ -209,13 +237,13 @@ function targetProblem(
 function conditionsOf(
   value: unknown,
   label: string,
-): Readonly<Record<string, Condition>> | string {
-  if (value === undefined) return {};
-  if (!isRecord(value)) return `${label} must map a name to a condition`;
-  const out: Record<string, Condition> = {};
+): readonly (readonly [string, Condition])[] | string {
+  if (value === undefined) return [];
+  if (!isCondition(value)) return `${label} must map a name to a condition`;
+  const out: [string, Condition][] = [];
   for (const [name, condition] of Object.entries(value)) {
-    if (!isRecord(condition)) return `${label}.${name} must be a condition`;
-    out[name] = condition;
+    if (!isCondition(condition)) return `${label}.${name} must be a condition`;
+    out.push([name, condition]);
   }
   return out;
 }
@@ -251,10 +279,10 @@ export function admitGrant(
   if (when !== undefined && !isStringList(when)) {
     return fail("when must be a list of condition names");
   }
-  if (where !== undefined && !isRecord(where)) {
+  if (where !== undefined && !isCondition(where)) {
     return fail("where must be a condition");
   }
-  if (input !== undefined && !isRecord(input)) {
+  if (input !== undefined && !isCondition(input)) {
     return fail("input must be a condition");
   }
   const ancestors = conditionsOf(parents, "parents");
@@ -263,7 +291,7 @@ export function admitGrant(
   if (typeof joined === "string") return fail(joined);
 
   const slots: Record<string, Condition> = {};
-  for (const [name, condition] of Object.entries(ancestors)) {
+  for (const [name, condition] of ancestors) {
     if (!model.parents.has(name)) {
       return fail(`constraint "${name}" is read by no rule of this key`);
     }
@@ -281,14 +309,14 @@ export function admitGrant(
     }
     slots[subject.name] = where;
   }
-  for (const [name, condition] of Object.entries(joined)) {
+  for (const [name, condition] of joined) {
     const relation = model.subject?.relations.get(name);
     if (!relation) return fail(`unknown relation "${name}"`);
     slots[relation.id] = condition;
   }
   for (const condition of Object.values(slots)) {
-    const forbidden = conditionProblem(condition);
-    if (forbidden !== null) return fail(forbidden);
+    const problem = conditionProblem(condition) ?? shapeProblem(condition);
+    if (problem !== null) return fail(problem);
   }
   for (const name of when ?? []) {
     if (!model.conditions.has(name)) {
@@ -393,27 +421,55 @@ export function compile(
   const graph = graphOf(catalogue);
   const admissions = new WeakMap<Grant, Admission>();
 
+  function read(grant: Grant): Admission {
+    try {
+      const { key } = grant;
+      if (typeof key !== "string") {
+        return { ok: false, problem: "a grant needs a string key" };
+      }
+      const model = catalogue.get(key);
+      return model
+        ? admitGrant(model, grant, refs)
+        : { ok: false, problem: `unknown permission key "${key}"` };
+    } catch (error) {
+      return { ok: false, problem: `unreadable grant: ${messageOf(error)}` };
+    }
+  }
+
   function admit(grant: Grant): Admission {
+    if (!isRecord(grant)) {
+      return { ok: false, problem: "a grant must be an object" };
+    }
     const known = admissions.get(grant);
     if (known) return known;
-    const model = catalogue.get(grant.key);
-    const admission: Admission = model
-      ? admitGrant(model, grant, refs)
-      : { ok: false, problem: `unknown permission key "${grant.key}"` };
+    const admission = read(grant);
     admissions.set(grant, admission);
     return admission;
   }
 
   const customs = new WeakMap<ValidGrant, readonly Grant[]>();
 
-  function customChildren(grant: ValidGrant): readonly Grant[] {
+  function customChildren(
+    grant: ValidGrant,
+    report: (rejection: Rejection) => void,
+  ): readonly Grant[] {
     const expand = grant.key.expand;
     if (expand === undefined) return NO_GRANTS;
     const known = customs.get(grant);
     if (known) return known;
-    const produced = expand(grant.source);
-    customs.set(grant, produced);
-    return produced;
+    try {
+      const produced = listOfGrants(expand(grant.source));
+      customs.set(grant, produced);
+      return produced;
+    } catch (error) {
+      report({
+        grant: grant.source,
+        reason: `expand of "${grant.key.key}" failed: ${messageOf(error)}`,
+        via: grant.key.key,
+        error,
+      });
+      return NO_GRANTS;
+    }
   }
 
   function children(
@@ -446,8 +502,9 @@ export function compile(
       if (problem === null) out.push(derived);
       else report({ grant: derived.source, reason: problem, via: parent.key });
     }
-    for (const custom of customChildren(grant)) {
-      if (!wanted(custom.key)) continue;
+    for (const custom of customChildren(grant, report)) {
+      const key = keyOf(custom);
+      if (typeof key === "string" && !wanted(key)) continue;
       const admission = admit(custom);
       if (admission.ok) out.push(admission.grant);
       else {
@@ -496,6 +553,7 @@ export function compile(
     children,
     expand,
     leadsTo,
+    expandsFreely: (key) => graph.dynamic.has(key),
     ancestors: (key) => graph.ancestors.get(key) ?? [],
     reached: (key) => graph.reached.get(key) ?? [],
   };

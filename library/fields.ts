@@ -24,6 +24,9 @@ export function selectFields(
   source: unknown,
   selection: FieldSelection,
 ): unknown {
+  if (Array.isArray(source)) {
+    return source.map((item) => selectFields(item, selection));
+  }
   if (!isRecord(source)) return source;
   const out: Record<string, unknown> = {};
   for (const [field, nested] of Object.entries(selection)) {
@@ -44,7 +47,7 @@ export function selectFields(
 
 function merge(target: MutableSelection, addition: FieldSelection): void {
   for (const [field, nested] of Object.entries(addition)) {
-    const current = target[field];
+    const current = Object.hasOwn(target, field) ? target[field] : undefined;
     if (current === true) continue;
     if (nested === true) {
       target[field] = true;
@@ -72,7 +75,9 @@ export function fieldsWithin(
   allowed: FieldSelection,
 ): boolean {
   return Object.entries(asked).every(([field, nested]) => {
-    const permitted = allowed[field];
+    const permitted = Object.hasOwn(allowed, field)
+      ? allowed[field]
+      : undefined;
     if (permitted === true) return true;
     if (permitted === undefined || nested === true) return false;
     return fieldsWithin(nested, permitted);

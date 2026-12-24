@@ -400,3 +400,249 @@ test("deepEqual tells apart different lengths", () => {
   assertEquals(deepEqual([1, 2], [1, 2, 3]), false);
   assertEquals(deepEqual({ a: 1 }, { a: 1, b: 2 }), false);
 });
+
+test("$nin refuses a document whose later array element holds the value", () => {
+  const condition = { "members.id": { $nin: ["bob"] } };
+  const team = (...ids: string[]) => ({ members: ids.map((id) => ({ id })) });
+  assertEquals(holds(condition, team("ada", "bob")), false);
+  assertEquals(holds(condition, team("bob", "ada")), false);
+  assertEquals(holds(condition, team("ada", "eve")), true);
+  assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: ["a", "b"] }), false);
+  assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: ["a", "c"] }), true);
+  assertEquals(holds({ tags: { $nin: ["b"] } }, { tags: [] }), true);
+});
+
+test("$exists false refuses an array where one element holds the field", () => {
+  const condition = { "shares.revokedAt": { $exists: false } };
+  assertEquals(holds(condition, { shares: [{ revokedAt: 1 }, {}] }), false);
+  assertEquals(holds(condition, { shares: [{}, { revokedAt: 1 }] }), false);
+  assertEquals(holds(condition, { shares: [null, { revokedAt: 1 }] }), false);
+  assertEquals(holds(condition, { shares: [{}, {}] }), true);
+  assertEquals(holds(condition, { shares: [] }), true);
+  assertEquals(holds(condition, {}), true);
+});
+
+test("$all with an empty list matches no document", () => {
+  assertEquals(holds({ tags: { $all: [] } }, { tags: ["a"] }), false);
+  assertEquals(holds({ tags: { $all: [] } }, { tags: [] }), false);
+  assertEquals(holds({ tags: { $all: [] } }, {}), false);
+  assertEquals(holds({ tags: { $all: ["a"] } }, { tags: ["a", "b"] }), true);
+});
+
+test("$in with null does not match a path through an empty array", () => {
+  const condition = { "shares.revokedAt": { $in: [null, 0] } };
+  assertEquals(holds(condition, { shares: [] }), false);
+  assertEquals(holds(condition, { shares: [{ revokedAt: 1 }] }), false);
+  assertEquals(holds(condition, { shares: [{ revokedAt: 1 }, {}] }), true);
+  assertEquals(holds(condition, {}), true);
+});
+
+test("equality on a subdocument compares its keys, not only its values", () => {
+  const condition = { scope: { team: null } };
+  assertEquals(holds(condition, { scope: { owner: "ada" } }), false);
+  assertEquals(holds(condition, { scope: { team: null } }), true);
+});
+
+test("implies compares dates and patterns by value", () => {
+  const until = (day: string) => ({ endsAt: { $lt: new Date(day) } });
+  assertEquals(implies(until("2099-01-01"), until("2024-01-01")), false);
+  assertEquals(implies(until("2024-01-01"), until("2024-01-01")), true);
+  assertEquals(implies({ name: /^b/ }, { name: /^a/ }), false);
+  assertEquals(implies({ name: /^a/i }, { name: /^a/ }), false);
+  assertEquals(implies({ name: /^a/ }, { name: /^a/ }), true);
+  assertEquals(deepEqual(new Date(0), {}), false);
+  assertEquals(deepEqual(new Map([["a", 1]]), new Map([["a", 2]])), false);
+  assertEquals(deepEqual({}, {}), true);
+});
+
+test("implies: an empty $and is not implied by an open condition", () => {
+  assertEquals(implies({}, { $and: [] }), false);
+  assertEquals(implies({ status: "draft" }, { $and: [] }), false);
+  assertEquals(implies({ $and: [] }, { $and: [] }), true);
+});
+
+const SHARES: readonly (readonly [string, unknown])[] = [
+  ["missing", {}],
+  ["null", { shares: null }],
+  ["none", { shares: [] }],
+  ["bob", { shares: [{ who: "bob" }] }],
+  ["eve", { shares: [{ who: "eve" }] }],
+  ["eve, bob", { shares: [{ who: "eve" }, { who: "bob" }] }],
+  ["one without", { shares: [{ who: "bob" }, {}] }],
+  ["null first", { shares: [null, { who: "bob" }] }],
+  ["scalars", { shares: ["bob"] }],
+  ["dates", { shares: [new Date(0)] }],
+  ["inner array", { shares: [[{ who: "bob" }]] }],
+  ["list of names", { shares: [{ who: ["eve", "bob"] }] }],
+];
+
+const heldBy = (condition: Record<string, unknown>): string[] =>
+  SHARES.flatMap(([name, doc]) => (holds(condition, doc) ? [name] : []));
+
+test("a path goes through the subdocuments of an array, never its scalars", () => {
+  assertEquals(heldBy({ "shares.who": "bob" }), [
+    "bob",
+    "eve, bob",
+    "one without",
+    "null first",
+    "list of names",
+  ]);
+  assertEquals(heldBy({ "shares.who": null }), [
+    "missing",
+    "null",
+    "one without",
+  ]);
+  assertEquals(heldBy({ "shares.who": { $exists: true } }), [
+    "bob",
+    "eve",
+    "eve, bob",
+    "one without",
+    "null first",
+    "list of names",
+  ]);
+  assertEquals(heldBy({ shares: { $elemMatch: { who: null } } }), [
+    "one without",
+    "inner array",
+  ]);
+});
+
+test("an operator and its negation are exact opposites, in every position", () => {
+  const pairs = [
+    [{ $in: ["bob"] }, { $nin: ["bob"] }],
+    [{ $in: [null] }, { $nin: [null] }],
+    [{ $in: [] }, { $nin: [] }],
+    [{ $eq: "bob" }, { $ne: "bob" }],
+    [{ $eq: null }, { $ne: null }],
+    [{ $exists: true }, { $exists: false }],
+    [{ $all: ["bob"] }, { $not: { $all: ["bob"] } }],
+    [{ $regex: "^b" }, { $not: { $regex: "^b" } }],
+  ] as const;
+  const every = SHARES.map(([name]) => name);
+  for (const field of ["shares", "shares.who"]) {
+    for (const [positive, negative] of pairs) {
+      const kept = heldBy({ [field]: positive });
+      const others = every.filter((name) => !kept.includes(name));
+      const label = `${field} ${JSON.stringify(positive)}`;
+      assertEquals(heldBy({ [field]: negative }), others, label);
+      assertEquals(heldBy({ [field]: { $not: positive } }), others, label);
+      assertEquals(heldBy({ $nor: [{ [field]: positive }] }), others, label);
+      assertEquals(heldBy({ [field]: { $not: negative } }), kept, label);
+      assertEquals(heldBy({ $nor: [{ [field]: negative }] }), kept, label);
+      assertEquals(
+        heldBy({ $nor: [{ [field]: { $not: positive } }] }),
+        kept,
+        label,
+      );
+    }
+  }
+});
+
+test("$elemMatch looks at every array a path names", () => {
+  const teams = (...members: unknown[]) => ({
+    teams: members.map((names) => ({ members: names })),
+  });
+  const bob = { $elemMatch: { $eq: "bob" } };
+  const inAny = { "teams.members": bob };
+  const inNone = { "teams.members": { $not: bob } };
+  const cases = [
+    [teams(["ann"], ["bob"]), true],
+    [teams(["bob"], ["ann"]), true],
+    [teams(["ann"], "bob", ["bob"]), true],
+    [teams(["ann"], ["eve"]), false],
+    [teams([], "bob"), false],
+    [teams(), false],
+  ] as const;
+  for (const [doc, held] of cases) {
+    const label = JSON.stringify(doc);
+    assertEquals(holds(inAny, doc), held, label);
+    assertEquals(holds(inNone, doc), !held, label);
+    assertEquals(holds({ $nor: [inAny] }, doc), !held, label);
+  }
+  const roles = {
+    "teams.roles": { $elemMatch: { who: "bob", level: 2 } },
+  };
+  const split = {
+    teams: [
+      { roles: [{ who: "bob", level: 1 }] },
+      { roles: [{ who: "ann", level: 2 }] },
+    ],
+  };
+  assertEquals(holds(roles, split), false);
+  split.teams[1].roles.push({ who: "bob", level: 2 });
+  assertEquals(holds(roles, split), true);
+});
+
+test("$elemMatch applies $size and $elemMatch to an inner array", () => {
+  const kept = (condition: Record<string, unknown>) =>
+    [[], [[]], [[1]], [[], [1]], [1]].filter((grid) =>
+      holds({ grid: { $elemMatch: condition } }, { grid }),
+    );
+  assertEquals(kept({ $size: 0 }), [[[]], [[], [1]]]);
+  assertEquals(kept({ $not: { $size: 0 } }), [[[1]], [[], [1]], [1]]);
+  assertEquals(kept({ $elemMatch: { $eq: 1 } }), [[[1]], [[], [1]]]);
+  assertEquals(kept({ $not: { $elemMatch: { $eq: 1 } } }), [
+    [[]],
+    [[], [1]],
+    [1],
+  ]);
+});
+
+test("values are compared within one type, as MongoDB does", () => {
+  class ObjectId {
+    get _bsontype(): string {
+      return "ObjectId";
+    }
+    readonly hex: string;
+    constructor(hex: string) {
+      this.hex = hex;
+    }
+    toString(): string {
+      return this.hex;
+    }
+    toJSON(): string {
+      return this.hex;
+    }
+  }
+  const values = [5, 6n, new Date(5), "5", new ObjectId("5"), true, null];
+  const kept = (condition: unknown) =>
+    values.flatMap((at, index) =>
+      holds({ at: condition }, { at }) ? [index] : [],
+    );
+  assertEquals(kept({ $gt: 1 }), [0, 1]);
+  assertEquals(kept({ $lte: 5n }), [0]);
+  assertEquals(kept({ $gte: new Date(1) }), [2]);
+  assertEquals(kept({ $gt: "" }), [3]);
+  assertEquals(kept({ $gt: new ObjectId("4") }), [4]);
+  assertEquals(kept(new Date(5)), [2]);
+  assertEquals(kept("5"), [3]);
+  assertEquals(kept(new ObjectId("5")), [4]);
+  assertEquals(kept({ $ne: 5 }), [1, 2, 3, 4, 5, 6]);
+  assertEquals(kept({ $nin: ["5", new Date(5)] }), [0, 1, 4, 5, 6]);
+  assertEquals(kept({ $not: { $gt: 1 } }), [2, 3, 4, 5, 6]);
+  assertEquals(kept({ $type: "date" }), [2]);
+  assertEquals(kept({ $type: "objectId" }), [4]);
+});
+
+test("a value without any readable field is refused at any depth", () => {
+  const map = new Map([["status", "draft"]]);
+  for (const odd of [map, new Set(["draft"]), Promise.resolve({})]) {
+    for (const condition of [
+      { $and: [odd] },
+      { status: "draft", $or: [{ $nor: [odd] }] },
+      { status: odd },
+      { status: { $not: odd } },
+      { shares: { $elemMatch: odd } },
+      { status: { $in: [odd] } },
+    ]) {
+      assert(conditionProblem(condition)?.startsWith("Unreadable value at $"));
+      assertThrows(() => validateCondition(condition));
+    }
+  }
+  assertEquals(conditionProblem({ at: new Date(), name: /a/, tags: [] }), null);
+});
+
+test("a comparison with null holds on null alone", () => {
+  assertEquals(holds({ a: { $gte: null } }, { a: [] }), false);
+  assertEquals(holds({ a: { $lte: null } }, { a: null }), true);
+  assertEquals(holds({ a: { $lte: null } }, {}), true);
+});

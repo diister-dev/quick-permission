@@ -1,5 +1,5 @@
 import type { Condition } from "./condition.ts";
-import type { MaybePromise } from "./engine/loader.ts";
+import { type MaybePromise, pathKey } from "./engine/loader.ts";
 import type {
   ConditionContext,
   EntityModel,
@@ -162,6 +162,14 @@ function concreteIds(
     : null;
 }
 
+function answered(name: string, answer: unknown): unknown {
+  const isObject = typeof answer === "object" || typeof answer === "function";
+  if (answer === null || !isObject) return answer;
+  if (typeof (answer as { then?: unknown }).then !== "function") return answer;
+  if (answer instanceof Promise) answer.catch(() => undefined);
+  throw new Error(`condition "${name}" must answer without a promise`);
+}
+
 function namedCondition(
   name: string,
   spec: LooseCondition,
@@ -173,6 +181,7 @@ function namedCondition(
       name,
       needsDoc: false,
       field: idField,
+      rows: (subjectId) => ({ [idField]: subjectId }),
       whenUnknown: "deny",
       holds: (_doc, context) => context.ids[depth] === context.subject.id,
     };
@@ -184,6 +193,9 @@ function namedCondition(
         name,
         needsDoc: true,
         field: owner,
+        rows: (subjectId) => ({
+          [owner]: { $eq: subjectId, $not: { $type: "array" } },
+        }),
         whenUnknown: "deny",
         holds: (doc, context) =>
           isRecord(doc) && doc[owner] === context.subject.id,
@@ -194,7 +206,9 @@ function namedCondition(
       needsDoc: true,
       whenUnknown: "deny",
       holds: (doc, context) =>
-        doc !== null && doc !== undefined && owner(doc) === context.subject.id,
+        doc !== null &&
+        doc !== undefined &&
+        answered(name, owner(doc)) === context.subject.id,
     };
   }
   if ("member" in spec) {
@@ -204,6 +218,7 @@ function namedCondition(
         name,
         needsDoc: true,
         field: member,
+        rows: (subjectId) => ({ [member]: { $elemMatch: { $eq: subjectId } } }),
         whenUnknown: "deny",
         holds: (doc, context) => {
           const list = isRecord(doc) ? doc[member] : undefined;
@@ -215,18 +230,24 @@ function namedCondition(
       name,
       needsDoc: true,
       whenUnknown: "deny",
-      holds: (doc, context) =>
-        doc !== null &&
-        doc !== undefined &&
-        member(doc).includes(context.subject.id),
+      holds: (doc, context) => {
+        if (doc === null || doc === undefined) return false;
+        const list = answered(name, member(doc));
+        if (!Array.isArray(list)) {
+          throw new Error(`condition "${name}" must answer a list of ids`);
+        }
+        return list.includes(context.subject.id);
+      },
     };
   }
   return {
     name,
     needsDoc: true,
     whenUnknown: spec.whenUnknown ?? "deny",
-    holds: (doc, context) =>
-      doc !== null && doc !== undefined && spec.test(doc, context),
+    holds: (doc, context) => {
+      if (doc === null || doc === undefined) return false;
+      return Boolean(answered(name, spec.test(doc, context)));
+    },
   };
 }
 
@@ -297,6 +318,25 @@ function ownershipsOf(
   });
 }
 
+function refuseSharedSlots(
+  name: string,
+  slots: readonly string[],
+  relations: ReadonlyMap<string, RelationModel>,
+): void {
+  const taken = new Set<string>();
+  for (const slot of [
+    ...slots,
+    ...[...relations.values()].map((relation) => relation.id),
+  ]) {
+    if (taken.has(slot)) {
+      throw new Error(
+        `Entity "${name}": "${slot}" names two things a grant can restrict (a parent, the entity or a relation id), and one restriction would replace the other`,
+      );
+    }
+    taken.add(slot);
+  }
+}
+
 function build(
   name: string,
   ancestors: readonly AnyEntity[],
@@ -316,6 +356,14 @@ function build(
   const { load, loadMany } = options;
   const stored = load !== undefined || loadMany !== undefined;
   const relations = relationsOf(name, options.relations ?? {});
+  refuseSharedSlots(
+    name,
+    [
+      ...ancestors.filter((step) => step.stored).map((step) => step.name),
+      ...(stored ? [name] : []),
+    ],
+    relations,
+  );
   const conditions = new Map<string, NamedCondition>();
   for (const [conditionName, spec] of Object.entries(
     options.conditions ?? {},
@@ -352,10 +400,10 @@ function build(
         name: providerName,
         keys: grantsOptions.keys,
         targetType: root.refType,
-        cacheKey: (subject, _key, ids) => {
+        cacheKey: (subject, key, ids) => {
           const concrete = concreteIds(ids ?? [], length, refs);
           return concrete
-            ? `${providerName}::${subject.id}::${concrete.join("/")}`
+            ? `${providerName}::${key}::${subject.id}::${pathKey(concrete)}`
             : undefined;
         },
         fetch: async (subject, key, ids, access) => {

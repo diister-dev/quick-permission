@@ -129,11 +129,12 @@ function runStage(rows: readonly Row[], stage: MongoStage): readonly Row[] {
     const [path] = lookup.let?.src.$arrayElemAt ?? [""];
     const [alias, field] = path.slice(1).split(".");
     const src = (row[alias] as readonly Row[] | undefined)?.[0]?.[field];
-    const foreign = String(($expr as { $eq: [string, string] }).$eq[0]).slice(
-      1,
-    );
+    const [same] = ($expr as { $and: [{ $eq: [string, string] }, unknown] })
+      .$and;
+    const foreign = same.$eq[0].slice(1);
     const joined = from.filter(
-      (candidate) => candidate[foreign] === src && keeps(candidate),
+      (candidate) =>
+        src !== undefined && candidate[foreign] === src && keeps(candidate),
     );
     return { ...row, [lookup.as]: joined };
   });
@@ -319,4 +320,43 @@ test("storage: a relation that leads back to itself is refused", () => {
       planOf([{ through: [{ relation: second, where: { x: 1 } }] }]),
     ),
   );
+});
+
+test("storage: many conditions of one kind are merged without comparing them all", () => {
+  class Id {
+    readonly bytes: Uint8Array;
+    constructor(value: number) {
+      this.bytes = Uint8Array.of(value >> 8, value & 255);
+    }
+    toHexString(): string {
+      return this.bytes.join("-");
+    }
+  }
+  const kinds = {
+    pattern: (value: number) => new RegExp(`^a${value}`),
+    date: (value: number) => new Date(value),
+    bigint: (value: number) => BigInt(value),
+    id: (value: number) => new Id(value),
+  };
+  for (const [kind, make] of Object.entries(kinds)) {
+    const alternatives = Array.from({ length: 6000 }, (_, index) => ({
+      where: { field: make(index % 5000) },
+    }));
+    const started = performance.now();
+    assertEquals(planOf(alternatives).alternatives.length, 5000, kind);
+    const took = performance.now() - started;
+    assertEquals(took < 1000, true, `${kind} took ${took} ms`);
+  }
+});
+
+test("storage: two conditions merge only when they are equal by value", () => {
+  const count = (...conditions: Row[]) =>
+    planOf(conditions.map((where) => ({ where }))).alternatives.length;
+  const day = new Date(0);
+  assertEquals(count({ title: /^a/ }, { title: /^b/ }), 2);
+  assertEquals(count({ title: /^a/ }, { title: /^a/ }), 1);
+  assertEquals(count({ at: day }, { at: day.toISOString() }), 2);
+  assertEquals(count({ at: day }, { at: new Date(0) }), 1);
+  assertEquals(count({ size: 1n }, { size: 2n }, { size: "1" }), 3);
+  assertEquals(count({ size: 1n }, { size: 1n }), 1);
 });

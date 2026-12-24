@@ -1,4 +1,5 @@
 import sift from "./sift/index.ts";
+import { bsonType } from "./sift/utils.ts";
 
 export type Condition = Readonly<Record<string, unknown>>;
 
@@ -34,6 +35,25 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+function isPlain(value: object): boolean {
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function isCondition(value: unknown): value is Condition {
+  return isRecord(value) && (isPlain(value) || Object.keys(value).length > 0);
+}
+
+function isReadable(value: object): boolean {
+  return (
+    Object.keys(value).length > 0 ||
+    value instanceof Date ||
+    value instanceof RegExp ||
+    ArrayBuffer.isView(value) ||
+    bsonType(value) !== undefined
+  );
+}
+
 export function isEmpty(condition: Condition | undefined): boolean {
   return condition === undefined || Object.keys(condition).length === 0;
 }
@@ -49,10 +69,21 @@ export function deepEqual(a: unknown, b: unknown): boolean {
     );
   }
   if (!isRecord(a) || !isRecord(b)) return false;
+  if (a instanceof Date || b instanceof Date) {
+    return (
+      a instanceof Date && b instanceof Date && a.getTime() === b.getTime()
+    );
+  }
+  if (a instanceof RegExp || b instanceof RegExp) {
+    return (
+      a instanceof RegExp && b instanceof RegExp && String(a) === String(b)
+    );
+  }
   const keys = Object.keys(a);
+  if (keys.length === 0 && !(isPlain(a) && isPlain(b))) return false;
   return (
     keys.length === Object.keys(b).length &&
-    keys.every((key) => key in b && deepEqual(a[key], b[key]))
+    keys.every((key) => Object.hasOwn(b, key) && deepEqual(a[key], b[key]))
   );
 }
 
@@ -65,6 +96,10 @@ function inspect(value: unknown, path: string): boolean {
       return Number.isFinite(value) && !Object.is(value, -0);
     case "object":
       break;
+    case "undefined":
+      throw new Error(
+        `Undefined value at ${path}: use null, or leave the field out`,
+      );
     default:
       return false;
   }
@@ -76,8 +111,13 @@ function inspect(value: unknown, path: string): boolean {
     }
     return plain;
   }
-  const prototype = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) plain = false;
+  if (!isPlain(value)) {
+    if (!isReadable(value)) {
+      const kind = Object.prototype.toString.call(value).slice(8, -1);
+      throw new Error(`Unreadable value at ${path}: a ${kind} has no field`);
+    }
+    plain = false;
+  }
   for (const [key, nested] of Object.entries(value)) {
     if (key.startsWith("$") && !OPERATORS.has(key)) {
       throw new Error(
@@ -141,7 +181,12 @@ export function holds(condition: Condition, doc: unknown): boolean {
 function clausesOf(condition: Condition): Clause[] {
   const clauses: Clause[] = [];
   for (const [field, value] of Object.entries(condition)) {
-    if (field === "$and" && Array.isArray(value) && value.every(isRecord)) {
+    if (
+      field === "$and" &&
+      Array.isArray(value) &&
+      value.length > 0 &&
+      value.every(isRecord)
+    ) {
       for (const part of value) clauses.push(...clausesOf(part));
     } else {
       clauses.push([field, value]);

@@ -398,8 +398,8 @@ excludes with `forbid`.
 | Form | Holds when | Row filter in a list |
 | --- | --- | --- |
 | `{ self: true }` | the entity's own reference equals the subject id | `{ [idField]: subject.id }` |
-| `{ owner: "field" }` | `doc.field` equals the subject id | `{ field: subject.id }` |
-| `{ member: "field" }` | the array `doc.field` contains the subject id | `{ field: subject.id }` |
+| `{ owner: "field" }` | `doc.field` equals the subject id | `{ field: { $eq: subject.id, $not: { $type: "array" } } }` |
+| `{ member: "field" }` | the array `doc.field` contains the subject id | `{ field: { $elemMatch: { $eq: subject.id } } }` |
 | `{ owner: (doc) => id }`, `{ member: (doc) => ids }` | same, computed | none |
 | `{ test: (doc, context) => boolean, whenUnknown }` | the function returns `true` | none |
 
@@ -425,7 +425,7 @@ console.log((await bob.check("workspaces.documents.update", W1, "document:d1", e
 // false
 const editable = await bob.scope("workspaces.documents.update", W1);
 console.log(editable.ok && editable.query);
-// { filter: { authorId: "account:bob" }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
 ```
 
 **Ownership** (`belongsTo`) says what an entity belongs to. It is read only by
@@ -450,8 +450,8 @@ Each key is `<prefix>.<name>`. Without a prefix, the names are the full keys.
 | `on` | `"self"` (default): the target is the document. `"parent"`: the target is the parent path, for a create. `"none"`: no target |
 | `fields` | `"doc"`: a check returns the document trimmed to the grant's `fields`. `"input"`: a check returns the input trimmed to the grant's `fields` |
 | `input` | `true`: a grant may carry an `input` condition, tested against the input of the check |
-| `forbid` | names of the entity's conditions that deny the action for every grant when they hold |
-| `targetConstraint` | default `true`: a grant that pins one document adds `{ [idField]: id }` to the list filter. `false` leaves it out |
+| `forbid` | names of the entity's conditions that deny the action for every grant when they hold, or when the document they read is not found |
+| `targetConstraint` | default `true`: a grant that pins one document adds `{ [idField]: id }` to the list filter, and one on `"document:acme-*"` the ids that start with `document:acme-`. `false` leaves it out |
 | `rules` | [custom rules](#custom-rules) |
 | `meta` | free metadata, returned by the [catalog](#catalog-and-introspection) |
 
@@ -485,7 +485,8 @@ console.log(reviewSystem.expand([reviews.grant("everything", { on: [W1, ALL] })]
 name all of them at once: a key declared twice, a list whose `read` is not an
 action, an include of an unknown key, an include that acts on a wider scope or
 under other entities, and a bundle cycle. Declaring a set already refuses a
-`forbid` that names no condition of the entity.
+`forbid` that names no condition of the entity, and declaring an entity refuses
+a name shared by a stored parent, the entity itself or a relation id.
 
 ```ts
 import { action, bundle, createSystem, entity, list, permissions } from "@diister/quick-permission";
@@ -527,7 +528,7 @@ code and for a grant read from a database:
 | `related` | conditions on joined rows, by relation name; one joined row must hold it |
 | `fields` | the visible fields, as an allow-list: `{ _id: true, author: { name: true } }` |
 | `when` | named conditions that must hold |
-| `input` | a condition on the input of the check |
+| `input` | a condition on the input of the check. On a bundle it also binds the bundle's own key; a list whose `read` takes no input refuses it |
 | `payload` | free data for custom rules; compared as a whole by delegation |
 
 Every other top-level field is a tag. Tags travel with the grant and are
@@ -578,7 +579,7 @@ delegation (code `invalid`). It is refused when:
 - the target is missing, has the wrong length, or a segment of the wrong
   type;
 - `where`, `input`, a value of `parents` or `related` is not a condition, or
-  holds a forbidden operator;
+  holds a forbidden operator or an undefined value;
 - `where` is set on a key that does not act on a document with a `load`, a
   name in `parents` is not a stored parent of the key, a name in `related` is
   not a relation of its entity;
@@ -607,8 +608,8 @@ every question. An object provider can be skipped and cached:
 `entity.grants(name, { keys, for })` builds an object provider for grants that
 depend on one document of that entity. `for` receives `{ subject, key, ids,
 doc }`; `doc()` loads the document only when called. The provider is cached
-per subject and document, and gives nothing to a question that does not name
-one concrete document of that entity.
+per subject, key and document, so `for` may answer by key, and gives nothing
+to a question that does not name one concrete document of that entity.
 
 ```ts
 const orgMembers = workspace.grants("organisation-members", {
@@ -647,21 +648,21 @@ console.log((await ada.check("workspaces.create", { input: { organisationId: ACM
 // true
 ```
 
-A provider error never grants a right. A provider whose `fetch` or `cacheKey`
-throws contributes no grant; the others are still used, the error reaches
+A provider error never grants a right. A provider whose `matches`, `fetch` or
+`cacheKey` throws contributes no grant; the others are still used, the error reaches
 `onError`, and a denied result lists `provider <name> failed: <message>` in
 its reasons. Within a context, a cached failure is not retried.
 
 ### Checking
 
 `system.context({ subject, input?, at?, ip? })` binds a subject for one
-request. A context caches loaded documents and cached provider results; make
+request, and throws when the subject has no string `id`. A context caches loaded documents and cached provider results; make
 a new one per request. There is no check outside a context.
 
 | Method | Answers |
 | --- | --- |
 | `check(key, ...ids, options?)` | may the subject act on this document? `ids` must be concrete; a wildcard gives `ok: false` |
-| `could(key, ...ids)` | is there at least one document the subject may act on? Missing ids are wildcards |
+| `could(key, ...ids)` | is there at least one document the subject may act on? Ids left out are wildcards; an id given as `undefined` is refused, and so it is in `reach` |
 | `reach(key, ...ids)` | `"all"`, `"some"` or `"none"` |
 | `scope(key, ...parentIds)` | which rows of the list may the subject see? |
 | `ask(key, target, options?)` | `check` or `could` for a key known only at run time; never throws, an unknown key gives `false` |
@@ -681,7 +682,8 @@ context for one check.
   a condition undecided or carries a per-document rule;
 - `"some"`: a grant passes, but only for part of the rows, or for rows the
   library cannot tell without loading them (a `test` condition with
-  `whenUnknown: "allow"`, a condition on a parent that was not named).
+  `whenUnknown: "allow"`, a condition on a parent that was not named, a grant
+  on one parent when the question names none).
 
 `scope(key, ...parentIds)` takes the concrete ids of the parents (none for a
 root entity) and works on keys that act on the document itself. It returns
@@ -719,7 +721,7 @@ console.log(await reader.ask("workspaces.documents.read", [W1, "document:d2"]));
 const page = await reader.scope("workspaces.documents.list", W1);
 if (page.ok) {
   console.log(page.grants, page.query.filter);
-  // ["own"] { authorId: "account:bob" }
+  // ["own"] { authorId: { $eq: "account:bob", $not: { $type: "array" } } }
   const docs = [...db.documents.values()].filter((doc) => doc.workspaceId === W1);
   reader.seed(document, docs, W1);
   console.log(await page.projectAll(docs));
@@ -761,7 +763,33 @@ list. The supported operators are `$eq`, `$ne`, `$in`, `$nin`, `$gt`, `$gte`,
 Any other operator is refused, among them the ones able to run code (`$where`,
 `$expr`, `$function`). A grant that holds one is refused when it enters
 (through `onGrantRejected` for a provider), and the storage adapters refuse a
-plan that holds one.
+plan that holds one. A `where`, `parents`, `related` or the `rows` of a rule
+whose structure the database could not read is refused the same way:
+`{ $in: "x" }`, an empty `$and`, an operator beside a plain field. `$type`
+takes one of `number`, `string`, `bool`, `array`, `null`, `date`, `objectId`,
+`object`.
+
+An `input` condition is only read by a check, and expects a body whose shape
+the application has already validated. As in MongoDB, a path does not enter a
+list inside a list: `{ "users.role": { $ne: "admin" } }` holds on
+`{ users: [[{ role: "admin" }]] }`.
+
+A check runs a pattern with JavaScript, a list hands it to MongoDB as it is
+written, and the two engines differ:
+
+- `$` also matches before a final newline in MongoDB;
+- the `s` flag of a `RegExp` is lost on the way to MongoDB;
+- `\s` covers Unicode spaces, such as the non-breaking one, in JavaScript only;
+- `\p{L}` needs the `u` flag in JavaScript, not in MongoDB;
+- MongoDB rejects `\u00c9`, `[\w-.]`, a lookbehind of variable length and the
+  `g` option, and with them the whole list.
+
+Keep to simple anchored patterns, such as `^invoice-`. A pattern JavaScript
+itself cannot read is refused with its grant.
+
+Values are compared within one type, as MongoDB does: numbers (`Long` and
+`bigint` included), dates, strings and ids are never equal to one another nor
+ordered together.
 
 `implies(narrow, wide)` tells whether a condition is at least as strict as
 another. It is the test delegation uses. It answers `true` when every clause
@@ -905,10 +933,14 @@ narrower, never wider. A grant `asked` is covered by a held grant when:
 - every held condition (`where`, each `parents` and `related` entry) is
   implied by the asked one, in the sense of `implies`;
 - the asked `input` implies the held one;
-- the asked `when` keeps every held name (it may add some);
+- the asked `when` keeps every held name (it may add some). A named condition is
+  about whoever holds the grant: Ada, who may edit her own documents
+  (`when: ["author"]`), can hand that grant to Bob, and Bob then edits his
+  documents, not hers. List the key in `reserved` to forbid that hand-out;
 - a held `payload` is kept as is;
 - a held field list is kept or reduced; a grant without `fields` sees every
-  field, so it is wider than any field list.
+  field, so it is wider than any field list;
+- for a bundle with an `expand`, every grant it expands to is covered as well.
 
 `system.delegation` holds the functions:
 
@@ -924,7 +956,7 @@ The refusal codes, in the order they are tested:
 | Code | Meaning |
 | --- | --- |
 | `invalid` | the asked grant is not a valid grant |
-| `reserved` | `reserved(key)` returned `true`: the key is never delegated |
+| `reserved` | `reserved(key)` returned `true` for the key, or for one its bundle expands to: it is never delegated |
 | `outside-boundary` | the grant, or one key its bundle expands to, is not bound to the boundary |
 | `not-held` | no held grant covers it |
 
@@ -1161,6 +1193,7 @@ implementation of `RefConvention`:
 | `isOfType(ref, type)` | whether a reference, or a wildcard, is of that type |
 | `covers(held, asked)` | whether the held reference includes the asked one |
 | `overlaps(a, b)` | whether two references can name one same document |
+| `prefixOf(wildcard)` | optional: the start shared by every reference a wildcard names. A list uses it to filter the rows of a grant on `"document:acme-*"`; without it, or past 8,000 characters, a list leaves that grant out and reports it to `onGrantRejected` |
 
 Another convention is set with `refs` on the root entity. Its children use it
 too, and every entity of a system must use the same one.
@@ -1255,8 +1288,11 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   by hand.
 - **`ALL` is the string `"all"`.** An entity whose reference is literally
   `"all"` cannot be told apart from it in `set.grant`.
-- **`typedRefs` reads any trailing `*` as a wildcard.** An id that ends with
-  `*` needs another `RefConvention`.
+- **Two objects with the same fields in another order** are equal for a check,
+  not for MongoDB.
+- **`typedRefs` keeps `*` for wildcards.** A wildcard is one `*` at the end. A
+  grant on `"document:a**"`, `"document:*a"` or `"document:a*b"` is refused,
+  so an id that holds a `*` needs another `RefConvention`.
 - **A bundle is expanded for the key being checked, not in full.** A check
   only follows the includes that lead to its key, so a child a bundle cannot
   carry (a restriction the child cannot read) is reported through

@@ -1,5 +1,13 @@
 import type { Compiled, Expanded, ValidGrant } from "../compile.ts";
-import { allOf, type Condition, holds, isEmpty } from "../condition.ts";
+import {
+  allOf,
+  type Condition,
+  holds,
+  isCondition,
+  isEmpty,
+  validateCondition,
+} from "../condition.ts";
+import { shapeProblem } from "../condition-shape.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
 import type { Alternative, Through } from "../storage/plan.ts";
@@ -32,6 +40,7 @@ export type Decision =
       readonly grants: readonly string[];
       readonly alternatives: readonly Alternative[];
       readonly undecided: boolean;
+      readonly open: boolean;
       readonly unlistable: string | undefined;
       readonly doc?: unknown;
       readonly input?: unknown;
@@ -48,7 +57,9 @@ type Granted = {
   readonly ok: true;
   readonly alternative: Alternative;
   readonly undecided: boolean;
+  readonly open: boolean;
   readonly unlistable: string | undefined;
+  readonly unfiltered: string | undefined;
   readonly doc?: Shown;
   readonly input?: Shown;
 };
@@ -60,7 +71,21 @@ const deny = (reason: string): Verdict => ({ ok: false, reason });
 function refused(verdict: RuleVerdict, name: string): string | null {
   if (verdict === true) return null;
   if (verdict === false) return `${name} denied`;
-  return verdict.ok ? null : verdict.reason;
+  return verdict.ok === true ? null : (verdict.reason ?? `${name} denied`);
+}
+
+function satisfies(doc: unknown, condition: Condition): boolean {
+  if (isEmpty(condition)) return true;
+  return doc !== null && doc !== undefined && holds(condition, doc);
+}
+
+const LONGEST_PATTERN = 8000;
+
+function startingWith(prefix: string): string | undefined {
+  const literal = prefix
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    .replaceAll("\0", "\\x00");
+  return literal.length > LONGEST_PATTERN ? undefined : `^${literal}`;
 }
 
 export function createEvaluator(
@@ -102,6 +127,7 @@ export function createEvaluator(
     const through: Through[] = [];
     let undecided = false;
     let unlistable: string | undefined;
+    let unfiltered: string | undefined;
 
     for (const step of model.path) {
       if (step === subject || !step.stored) continue;
@@ -111,7 +137,7 @@ export function createEvaluator(
         undecided = true;
         continue;
       }
-      if (!holds(condition, await docOf(step))) {
+      if (!satisfies(await docOf(step), condition)) {
         return deny(`match[${step.name}] mismatch`);
       }
     }
@@ -130,7 +156,7 @@ export function createEvaluator(
       const where = subject.stored ? grant.slots[subject.name] : undefined;
       if (where !== undefined) {
         if (!known) parts.push(where);
-        else if (!holds(where, await docOf(subject))) {
+        else if (!satisfies(await docOf(subject), where)) {
           return deny(`match[${subject.name}] mismatch`);
         }
       }
@@ -139,6 +165,11 @@ export function createEvaluator(
         const pinned = grant.on[subject.depth];
         if (pinned !== undefined && !refs.isWildcard(pinned)) {
           parts.push({ [subject.idField]: pinned });
+        } else if (!refs.covers(pinned, subject.wildcard)) {
+          const prefix = refs.prefixOf?.(pinned);
+          const $regex = prefix === undefined ? prefix : startingWith(prefix);
+          if ($regex === undefined) unfiltered = pinned;
+          else parts.push({ [subject.idField]: { $regex } });
         }
       }
 
@@ -171,8 +202,8 @@ export function createEvaluator(
           if (!named.holds(doc, context)) {
             return deny(`condition "${name}" does not hold`);
           }
-        } else if (named.field !== undefined) {
-          parts.push({ [named.field]: facts.subject.id });
+        } else if (named.rows !== undefined) {
+          parts.push(named.rows(facts.subject.id));
         } else if (named.whenUnknown === "allow") {
           undecided = true;
         } else {
@@ -185,6 +216,11 @@ export function createEvaluator(
         if (!named) continue;
         if (known) {
           const doc = named.needsDoc ? await docOf(subject) : undefined;
+          if (named.needsDoc && (doc === null || doc === undefined)) {
+            return deny(
+              `forbidden when "${name}" holds, and no document tells`,
+            );
+          }
           if (named.holds(doc, context)) {
             return deny(`forbidden when "${name}" holds`);
           }
@@ -206,7 +242,11 @@ export function createEvaluator(
         ? { source: facts.input, fields: grant.fields ?? "all" }
         : undefined;
 
-    if (model.input && !isEmpty(grant.input)) {
+    if (!isEmpty(grant.input)) {
+      const { read } = model;
+      if (read !== undefined && !compiled.catalogue.get(read)?.input) {
+        return deny(`input-match: "${read}" reads no input`);
+      }
       if (facts.input === undefined) return deny("input-match: input required");
       if (!holds(grant.input ?? {}, facts.input)) {
         return deny("input-match: mismatch");
@@ -242,8 +282,19 @@ export function createEvaluator(
         }
         if (rule.perDocument && !concrete) {
           const rows = rule.rows?.(ruleContext);
-          if (rows === undefined) unlistable ??= rule.name;
-          else if (rows !== null) parts.push(rows);
+          if (rows === undefined) {
+            unlistable ??= rule.name;
+          } else if (rows !== null) {
+            if (!isCondition(rows) || typeof rows.then === "function") {
+              throw new Error(
+                `rows of rule "${rule.name}" must return a condition or null`,
+              );
+            }
+            validateCondition(rows);
+            const malformed = shapeProblem(rows);
+            if (malformed !== null) throw new Error(malformed);
+            parts.push(rows);
+          }
           continue;
         }
         const reason = refused(await rule.check(ruleContext), rule.name);
@@ -258,7 +309,16 @@ export function createEvaluator(
         ...(through.length > 0 && { through }),
       },
       undecided,
+      open:
+        unfiltered === undefined &&
+        parts.length === 0 &&
+        through.length === 0 &&
+        ids.every(
+          (id, index) =>
+            index === subject?.depth || refs.covers(grant.on[index], id),
+        ),
       unlistable,
+      unfiltered,
       ...(doc && { doc }),
       ...(input && { input }),
     };
@@ -325,6 +385,7 @@ export function createEvaluator(
     const grants: string[] = [];
     const alternatives: Alternative[] = [];
     let undecided = false;
+    let open = false;
     let unlistable: string | undefined;
     let doc: Shown | undefined;
     let input: Shown | undefined;
@@ -354,9 +415,17 @@ export function createEvaluator(
         continue;
       }
       granted = true;
+      if (verdict.unfiltered !== undefined) {
+        providers.report({
+          grant: grant.source,
+          reason: `no list can filter the rows of target "${verdict.unfiltered.slice(0, 80)}"`,
+        });
+        continue;
+      }
       if (grant.id !== undefined) grants.push(grant.id);
       alternatives.push(verdict.alternative);
       undecided ||= verdict.undecided;
+      open ||= verdict.open;
       unlistable ??= verdict.unlistable;
       if (verdict.doc) doc = widened(doc, verdict.doc);
       if (verdict.input) input = widened(input, verdict.input);
@@ -376,6 +445,7 @@ export function createEvaluator(
       grants,
       alternatives,
       undecided,
+      open,
       unlistable,
       ...(doc && { doc: shown(doc) }),
       ...(input && { input: shown(input) }),

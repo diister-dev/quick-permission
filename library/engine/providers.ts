@@ -1,4 +1,10 @@
-import type { Compiled, Expanded, Rejection, ValidGrant } from "../compile.ts";
+import {
+  type Compiled,
+  type Expanded,
+  listOfGrants,
+  type Rejection,
+  type ValidGrant,
+} from "../compile.ts";
 import type {
   Grant,
   GrantProvider,
@@ -58,6 +64,7 @@ export interface Providers {
   ): Promise<readonly Outcome[]>;
   expansionFor(outcome: Outcome, key: string): readonly Expanded[];
   dump(cache: ProviderCache): Promise<readonly ValidGrant[]>;
+  report(rejection: Rejection): void;
 }
 
 const REPORTED_LIMIT = 2000;
@@ -71,6 +78,14 @@ export function callHook(invoke: () => void): void {
     invoke();
   } catch {
     return;
+  }
+}
+
+function labelOf(grant: Grant): string {
+  try {
+    return `${String(grant.key)}|${String(grant.id)}`;
+  } catch {
+    return "unreadable";
   }
 }
 
@@ -103,8 +118,17 @@ export function createProviders(
   const admittedBy = new WeakMap<Outcome, readonly ValidGrant[]>();
   const expansions = new WeakMap<Outcome, Map<string, readonly Expanded[]>>();
 
+  function signatureOf(rejection: Rejection): string {
+    const origin = `${rejection.provider ?? ""}|${rejection.via ?? ""}|${rejection.reason}`;
+    try {
+      return `${origin}|${JSON.stringify(rejection.grant)}`;
+    } catch {
+      return `${origin}|${labelOf(rejection.grant)}`;
+    }
+  }
+
   function reject(rejection: Rejection): void {
-    const signature = `${rejection.provider ?? ""}|${rejection.via ?? ""}|${rejection.reason}|${JSON.stringify(rejection.grant)}`;
+    const signature = signatureOf(rejection);
     if (reported.has(signature)) return;
     if (reported.size >= REPORTED_LIMIT) reported.clear();
     reported.add(signature);
@@ -179,10 +203,11 @@ export function createProviders(
     const started = onFetch ? performance.now() : 0;
     let grants: readonly Grant[];
     try {
-      grants =
+      grants = listOfGrants(
         typeof provider === "function"
           ? await provider(subject, key, ids, access)
-          : await provider.fetch(subject, key, ids, access);
+          : await provider.fetch(subject, key, ids, access),
+      );
     } catch (error) {
       return failed(name, subject, key, ids, error);
     }
@@ -262,17 +287,24 @@ export function createProviders(
   }
 
   return {
+    report: reject,
+
     consult(cache, subject, key, ids, access) {
-      const consulted = providers.filter(
-        (provider) =>
-          typeof provider === "function" ||
-          (handlesKey(provider, key) && handlesTarget(provider, ids)),
-      );
-      return Promise.all(
-        consulted.map((provider) =>
-          invoke(cache, provider, subject, key, ids, access),
-        ),
-      );
+      const outcomes: (Outcome | Promise<Outcome>)[] = [];
+      for (const provider of providers) {
+        try {
+          const consulted =
+            typeof provider === "function" ||
+            (handlesKey(provider, key) && handlesTarget(provider, ids));
+          if (!consulted) continue;
+        } catch (error) {
+          const name = names.get(provider) ?? "provider";
+          outcomes.push(failed(name, subject, key, ids, error));
+          continue;
+        }
+        outcomes.push(invoke(cache, provider, subject, key, ids, access));
+      }
+      return Promise.all(outcomes);
     },
 
     expansionFor(outcome, key) {
