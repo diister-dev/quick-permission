@@ -1,6 +1,6 @@
 # Migrating from 0.9 to 0.10
 
-The examples use the workspace domain of the [README](../README.md#domain-used-in-the-examples).
+The examples use the workspace domain of the [guide](guide.md#domain-used-in-the-examples).
 Blocks marked `0.9` show the old API; every other block runs against 0.10.
 
 ## 1. What changed and why

@@ -1,107 +1,7 @@
-# @diister/quick-permission
+# The guide
 
-Declarative, type-safe permissions that answer three questions at once: **may
-this subject act?**, **on which rows?**, and **which fields come back?**
-
-The same decision serves one document and a list. A check on one document
-returns the visible part of that document. A scope on a list returns a query
-for your storage that keeps exactly the rows the subject may see, and a
-projection that trims each row to its visible fields.
-
-[![npm](https://img.shields.io/npm/v/@diister/quick-permission)](https://www.npmjs.com/package/@diister/quick-permission)
-[![JSR](https://jsr.io/badges/@diister/quick-permission)](https://jsr.io/@diister/quick-permission)
-[![License](https://img.shields.io/github/license/diister-dev/quick-permission)](LICENSE)
-
-Runs on Bun, Node.js 20.11+ and Deno. No runtime dependencies.
-
-## Installation
-
-```bash
-# Bun / npm / pnpm / yarn
-bun add @diister/quick-permission
-
-# Deno
-deno add jsr:@diister/quick-permission
-```
-
-Upgrading from 0.9: read
-[docs/migrating-to-0.10.md](https://github.com/diister-dev/quick-permission/blob/develop/docs/migrating-to-0.10.md).
-
-## Five-minute example
-
-A workspace holds documents. Ada may list the published documents of one
-workspace, and sees only their id and title.
-
-```ts
-import {
-  ALL,
-  action,
-  createSystem,
-  entity,
-  list,
-  memory,
-  permissions,
-} from "@diister/quick-permission";
-
-type Workspace = { _id: string; name: string };
-type Document = { _id: string; workspaceId: string; title: string; status: string };
-
-const workspaceRows = new Map<string, Workspace>([
-  ["workspace:w1", { _id: "workspace:w1", name: "Launch" }],
-]);
-const documentRows: Document[] = [
-  { _id: "document:d1", workspaceId: "workspace:w1", title: "Plan", status: "draft" },
-  { _id: "document:d2", workspaceId: "workspace:w1", title: "Notes", status: "published" },
-];
-
-const workspace = entity("workspace", { load: (id) => workspaceRows.get(id) });
-const document = workspace.child("document", {
-  load: (workspaceId, id) =>
-    documentRows.find((doc) => doc._id === id && doc.workspaceId === workspaceId),
-});
-
-const documents = permissions(document, "workspaces.documents", {
-  read: action({ fields: "doc" }),
-  list: list("read"),
-});
-
-const system = createSystem({
-  permissions: [documents],
-  providers: [
-    (subject) =>
-      subject.id === "account:ada"
-        ? [
-            documents.grant("list", {
-              id: "ada-published",
-              on: ["workspace:w1", ALL],
-              where: { status: "published" },
-              fields: { _id: true, title: true },
-            }),
-          ]
-        : [],
-  ],
-  storage: memory(),
-});
-
-const ctx = system.context({ subject: { id: "account:ada" } });
-
-console.log(await ctx.check("workspaces.documents.read", "workspace:w1", "document:d2"));
-// { ok: true, grants: ["ada-published"], doc: { _id: "document:d2", title: "Notes" } }
-console.log((await ctx.check("workspaces.documents.read", "workspace:w1", "document:d1")).ok);
-// false
-
-const scope = await ctx.scope("workspaces.documents.list", "workspace:w1");
-if (scope.ok) {
-  const inWorkspace = documentRows.filter((doc) => doc.workspaceId === "workspace:w1");
-  const rows = inWorkspace.filter((doc) => scope.query(doc));
-  console.log(await scope.projectAll(rows));
-  // [{ _id: "document:d2", title: "Notes" }]
-}
-```
-
-The example uses the in-memory adapter so that it runs as is. The default
-adapter is `mongo()`, whose `scope.query` is a MongoDB filter or pipeline (see
-[Storage adapters](#storage-adapters)).
+Every piece of the library, one after the other. The
+[README](../README.md) has the installation and a first example.
 
 ## Concepts
 
@@ -740,7 +640,7 @@ if (page.ok) {
 console.log(reader.fetchCounters());
 // { document: 1 }: the load made by ask(); the seeded page loaded nothing
 console.log((await reader.heldGrants()).map((grant) => grant.key));
-// ["workspaces.documents.read", "workspaces.documents.read", "workspaces.documents.list"]
+// ["workspaces.documents.read", "workspaces.documents.list", "workspaces.documents.read"]
 ```
 
 `projectAll` gives Bob the whole of `d2` because his `read` grant on published
@@ -818,7 +718,7 @@ A pattern stands on its own (`{ name: /^a/ }`), in `$regex`, `$in`,
 
 The meaning of the operators, that `implies` never answers `true` wrongly, and
 that the order of its keys never changes what an `input` gets, are proved on a
-formal model. `test/model_test.ts` compares the code and
+formal model. `test/proved_verdicts_test.ts` compares the code and
 MongoDB with verdicts computed from that model.
 
 `implies(narrow, wide)` tells whether a condition is at least as strict as
@@ -1277,28 +1177,29 @@ console.log((await system.context({ subject: { id: "account/ada" } }).check("wor
 Each of these is held by the test suite in `library/test/`.
 
 - **Deny by default.** Without a grant that passes, the answer is no
-  (`core_test.ts`: "check: a grant on one user reads that user and no other").
+  (`api_test.ts`: "check: a grant on one user reads that user and no other").
 - **A provider or loader error denies.** A throwing provider gives no grant,
   and a throwing `load` or `loadMany` rejects the grants that needed it
   (`provider_test.ts`: "a throwing provider counts as no grant...", "a
   throwing load rejects only the grant that needed it";
-  `batch_fetch_test.ts`: "a failing loadMany denies every check of the
+  `batched_loads_test.ts`: "a failing loadMany denies every check of the
   batch").
 - **An invalid grant is dropped and reported, never read in part.**
-  (`core_test.ts`: "grant: a misspelled constraint is rejected, never
-  ignored"; `improvements_test.ts`: "grant: a field of the retired shape is
+  (`api_test.ts`: "grant: a misspelled constraint is rejected, never
+  ignored"; `forbid_reach_audit_test.ts`: "grant: a field of the retired shape is
   refused, never read").
 - **A capability question loads no document it does not need.**
-  (`capability_test.ts`: "capability query: loads no document";
-  `hot_path_reads_test.ts`: "a match rule reads its document only for a grant
+  (`could_test.ts`: "capability query: loads no document";
+  `lazy_reads_test.ts`: "a match rule reads its document only for a grant
   that carries a condition").
-- **A list filter is exact per grant.** Each grant's conditions on the
-  document and on its joined rows stay in one alternative, and `mongo()` and
-  `memory()` keep the same rows (`storage_test.ts`: "storage: each
-  alternative keeps its own conditions together").
+- **A list never shows a row its check refuses.** Each grant's conditions on
+  the document and on its joined rows stay in one alternative, and `mongo()`
+  and `memory()` keep the same rows (`list_equals_check_mongo_test.ts` draws
+  documents, grants and rules at random; `storage_adapters_test.ts`: "storage:
+  each alternative keeps its own conditions together").
 - **Fields are an allow-list.** A field missing from `fields` is never
   returned, and a refused grant never widens the fields of another
-  (`core_test.ts`: "update: the body is reduced to the granted fields";
+  (`api_test.ts`: "update: the body is reduced to the granted fields";
   `provider_test.ts`: "a rejected grant never widens the projected fields of
   an accepted one").
 
@@ -1348,7 +1249,3 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   reports every one of them at once.
 - **Ownership is followed one step.** An entity that belongs to an entity that
   belongs to a boundary is not inside it. Declare the direct link.
-
-## License
-
-MIT, see [LICENSE](LICENSE).

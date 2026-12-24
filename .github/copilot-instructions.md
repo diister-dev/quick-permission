@@ -1,6 +1,6 @@
 # Working on quick-permission
 
-`quick-permission` is a TypeScript permission library: entities, permission keys declared on them, grants with one shape, list filters pushed to the storage, field allow-lists and delegation boundaries. The public surface is `library/mod.ts`; `README.md` documents it and `docs/rfc-0.10-api.md` records why it has this shape.
+`quick-permission` is a TypeScript permission library: entities, permission keys declared on them, grants with one shape, list filters pushed to the storage, field allow-lists and delegation boundaries. The public surface is `library/mod.ts`; `README.md` introduces it, `docs/guide.md` documents it and `docs/rfc-0.10-api.md` records why it has this shape.
 
 ## Layout
 
@@ -29,7 +29,7 @@ library/
 - Strict TypeScript, no `any` outside a commented lint exception, `satisfies` before `as`.
 - English for code, comments and documentation. Comments state a constraint the code cannot express; they do not narrate.
 - Nothing under `engine/` imports a storage adapter.
-- A behaviour change comes with its test, and with its line in `README.md` when a caller can observe it.
+- A behaviour change comes with its test, and with its line in `docs/guide.md` when a caller can observe it.
 - The library is judged on its own: no test and no example depends on an application.
 
 ## Checks
