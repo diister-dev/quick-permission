@@ -350,6 +350,11 @@ test("reach: a grant that covers every row is enough, whatever stands beside it"
   assertEquals(await parent.reach("pages.read"), "all");
 });
 
+test("reach: an empty condition restricts no row", async () => {
+  const ctx = contextWith(pages.grant("read", { on: ALL, where: {} }));
+  assertEquals(await ctx.reach("pages.read"), "all");
+});
+
 test("check: a list given as the input is reduced to the granted fields", async () => {
   const ctx = contextWith(
     pages.grant("update", { on: [W1, ALL], fields: { title: true } }),

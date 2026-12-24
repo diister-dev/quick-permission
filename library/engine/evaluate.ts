@@ -10,7 +10,11 @@ import {
 import { shapeProblem } from "../condition-shape.ts";
 import { selectFields, type Visible, widen } from "../fields.ts";
 import type { ProviderAccess } from "../grant.ts";
-import type { Alternative, Through } from "../storage/plan.ts";
+import {
+  type Alternative,
+  isUnrestricted,
+  type Through,
+} from "../storage/plan.ts";
 import type { Loader } from "./loader.ts";
 import type {
   EntityModel,
@@ -203,7 +207,6 @@ export function createEvaluator(
         } else if (named.rows !== undefined) {
           parts.push(named.rows(facts.subject.id));
         } else if (named.whenUnknown === "allow") {
-          undecided = true;
           unlistable ??= `condition "${name}"`;
         } else {
           return deny(`condition "${name}" cannot be decided without a target`);
@@ -226,7 +229,6 @@ export function createEvaluator(
         } else if (named.rows !== undefined) {
           parts.push({ $nor: [named.rows(facts.subject.id)] });
         } else {
-          undecided = true;
           unlistable ??= `condition "${name}"`;
         }
       }
@@ -302,18 +304,18 @@ export function createEvaluator(
       }
     }
 
+    const alternative: Alternative = {
+      ...(parts.length > 0 && { where: allOf(parts) }),
+      ...(through.length > 0 && { through }),
+    };
     return {
       ok: true,
-      alternative: {
-        ...(parts.length > 0 && { where: allOf(parts) }),
-        ...(through.length > 0 && { through }),
-      },
+      alternative,
       open:
         !undecided &&
         unlistable === undefined &&
         unfiltered === undefined &&
-        parts.length === 0 &&
-        through.length === 0 &&
+        isUnrestricted(alternative) &&
         ids.every(
           (id, index) =>
             index === subject?.depth || refs.covers(grant.on[index], id),
