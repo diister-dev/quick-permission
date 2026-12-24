@@ -4,7 +4,7 @@ import {
   isEmpty,
   type Tester,
   together,
-} from "../condition.ts";
+} from "../condition/condition.ts";
 import {
   isUnrestricted,
   type Plan,

@@ -10,8 +10,8 @@ import {
   ObjectId,
   Timestamp,
 } from "mongodb";
-import { type Condition, compileCondition } from "../condition.ts";
-import { shapeProblem } from "../condition-shape.ts";
+import { type Condition, compileCondition } from "../condition/condition.ts";
+import { shapeProblem } from "../condition/shape.ts";
 import { assert, assertEquals } from "./+assert.ts";
 
 const MONGO_URL =

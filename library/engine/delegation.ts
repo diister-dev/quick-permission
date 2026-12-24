@@ -8,11 +8,11 @@ import {
   conjunction,
   deepEqual,
   implies,
-} from "./condition.ts";
-import type { EntityModel, KeyModel } from "./engine/model.ts";
-import { fieldsWithin } from "./fields.ts";
-import type { Grant } from "./grant.ts";
-import type { RefConvention } from "./refs.ts";
+} from "../condition/condition.ts";
+import { fieldsWithin } from "../declare/fields.ts";
+import type { Grant } from "../declare/grant.ts";
+import type { RefConvention } from "../declare/refs.ts";
+import type { EntityModel, KeyModel } from "./model.ts";
 
 export type BoundaryAnchor =
   | {

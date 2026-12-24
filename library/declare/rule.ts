@@ -1,10 +1,10 @@
-import type { CustomRule } from "./engine/model.ts";
+import type { CustomRule } from "../engine/model.ts";
 
 export type {
   CustomRule,
   RuleContext,
   RuleVerdict,
-} from "./engine/model.ts";
+} from "../engine/model.ts";
 
 export function defineRule(rule: CustomRule): CustomRule {
   if (rule.perDocument !== true && rule.rows !== undefined) {

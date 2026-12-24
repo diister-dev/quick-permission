@@ -7,19 +7,26 @@
 ```
 library/
   mod.ts            public exports, nothing else
-  entity.ts         entities, relations, named conditions, ownership
-  permissions.ts    action, list, bundle, sets, grant building
-  grant.ts          the grant shape and the provider types
-  compile.ts        catalogue validation, grant admission, bundle expansion
-  condition.ts      the condition language
-  matcher.ts        what a condition means on a document
-  bson.ts           how MongoDB compares two values
-  fields.ts         field selections
-  refs.ts           reference convention
-  rule.ts           custom rules
-  delegation.ts     coverage, boundary, envelope
   system.ts         createSystem, compilePermissions, the context
-  engine/           model, loader, providers, evaluate
+  declare/          what an application writes
+    entity.ts       entities, relations, named conditions, ownership
+    permissions.ts  action, list, bundle, sets, grant building
+    grant.ts        the grant shape and the provider types
+    fields.ts       field selections
+    refs.ts         reference convention
+    rule.ts         custom rules
+  condition/        the condition language
+    condition.ts    checking, combining and implying conditions
+    shape.ts        what the database could not read
+    matcher.ts      what a condition means on a document
+    bson.ts         how MongoDB compares two values
+  engine/           what decides
+    compile.ts      catalogue validation, grant admission, bundle expansion
+    evaluate.ts     one grant judged, the grants of a subject united
+    providers.ts    consulting the providers
+    loader.ts       one load per document
+    delegation.ts   coverage, boundary, envelope
+    model.ts        the types they share
   storage/          plan, mongo, memory
   test/             one file per behaviour, run by bun, node and deno
 ```

@@ -4,7 +4,7 @@ import {
   conditionProblem,
   holds,
   implies,
-} from "../condition.ts";
+} from "../condition/condition.ts";
 import {
   action,
   createSystem,

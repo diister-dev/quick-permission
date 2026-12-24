@@ -1,6 +1,6 @@
-import type { Condition } from "../condition.ts";
-import type { Grant } from "../grant.ts";
-import type { RefConvention } from "../refs.ts";
+import type { Condition } from "../condition/condition.ts";
+import type { Grant } from "../declare/grant.ts";
+import type { RefConvention } from "../declare/refs.ts";
 import type { RelationInfo } from "../storage/plan.ts";
 import type { DocumentSource, MaybePromise, RelatedSource } from "./loader.ts";
 

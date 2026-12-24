@@ -1,4 +1,8 @@
-import { type Condition, together, validateCondition } from "../condition.ts";
+import {
+  type Condition,
+  together,
+  validateCondition,
+} from "../condition/condition.ts";
 import {
   type Alternative,
   isUnrestricted,

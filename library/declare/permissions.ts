@@ -1,11 +1,11 @@
-import { admitGrant } from "./compile.ts";
-import type { Condition } from "./condition.ts";
+import type { Condition } from "../condition/condition.ts";
+import { admitGrant } from "../engine/compile.ts";
 import type {
   CustomRule,
   EntityModel,
   KeyModel,
   Scope,
-} from "./engine/model.ts";
+} from "../engine/model.ts";
 import type { AnyEntity, Entity, Path } from "./entity.ts";
 import type { FieldSelection } from "./fields.ts";
 import type { Grant } from "./grant.ts";

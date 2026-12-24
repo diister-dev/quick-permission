@@ -1,5 +1,5 @@
-import { type Condition, holds } from "./condition.ts";
-import { type MaybePromise, pathKey } from "./engine/loader.ts";
+import { type Condition, holds } from "../condition/condition.ts";
+import { type MaybePromise, pathKey } from "../engine/loader.ts";
 import type {
   ConditionContext,
   EntityModel,
@@ -7,7 +7,7 @@ import type {
   Ownership,
   RelationModel,
   Subject,
-} from "./engine/model.ts";
+} from "../engine/model.ts";
 import type { Grant, ProviderObject } from "./grant.ts";
 import { type RefConvention, typedRefs } from "./refs.ts";
 

@@ -1,4 +1,3 @@
-import type { Compiled, Expanded, ValidGrant } from "../compile.ts";
 import {
   allOf,
   type Condition,
@@ -7,16 +6,17 @@ import {
   isCondition,
   isEmpty,
   validateCondition,
-} from "../condition.ts";
-import { shapeProblem } from "../condition-shape.ts";
-import { selectFields, type Visible, widen } from "../fields.ts";
-import type { ProviderAccess } from "../grant.ts";
+} from "../condition/condition.ts";
+import { shapeProblem } from "../condition/shape.ts";
+import { selectFields, type Visible, widen } from "../declare/fields.ts";
+import type { ProviderAccess } from "../declare/grant.ts";
+import type { RefConvention } from "../declare/refs.ts";
 import {
   type Alternative,
   isUnrestricted,
   type Through,
 } from "../storage/plan.ts";
-import type { RefConvention } from "../refs.ts";
+import type { Compiled, Expanded, ValidGrant } from "./compile.ts";
 import type { Loader } from "./loader.ts";
 import type {
   EntityModel,

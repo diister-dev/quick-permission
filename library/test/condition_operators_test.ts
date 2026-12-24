@@ -9,7 +9,7 @@ import {
   implies,
   prepareCondition,
   validateCondition,
-} from "../condition.ts";
+} from "../condition/condition.ts";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
 
 test("$eq matches when value is equal", () => {

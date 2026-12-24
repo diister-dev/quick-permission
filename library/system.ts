@@ -1,16 +1,24 @@
+import { type Condition, isRecord } from "./condition/condition.ts";
+import type { Path } from "./declare/entity.ts";
+import type { Grant, GrantProvider } from "./declare/grant.ts";
+import type {
+  AnyPermissionSet,
+  DropLast,
+  KeyInfo,
+} from "./declare/permissions.ts";
+import { type RefConvention, typedRefs } from "./declare/refs.ts";
 import {
   type Compiled as Catalogued,
   compile,
   type Rejection,
-} from "./compile.ts";
-import { type Condition, isRecord } from "./condition.ts";
+} from "./engine/compile.ts";
 import {
   type Boundary,
   createDelegation,
   type Delegation,
   type DelegationOptions,
   type DelegationRefusal,
-} from "./delegation.ts";
+} from "./engine/delegation.ts";
 import {
   createEvaluator,
   type Decision,
@@ -19,10 +27,6 @@ import {
 import { createLoader } from "./engine/loader.ts";
 import type { EntityModel, KeyModel, Scope, Subject } from "./engine/model.ts";
 import { createProviders, type Hooks } from "./engine/providers.ts";
-import type { Path } from "./entity.ts";
-import type { Grant, GrantProvider } from "./grant.ts";
-import type { AnyPermissionSet, DropLast, KeyInfo } from "./permissions.ts";
-import { type RefConvention, typedRefs } from "./refs.ts";
 import { type MongoQuery, mongo } from "./storage/mongo.ts";
 import { type Plan, planOf, type StorageAdapter } from "./storage/plan.ts";
 

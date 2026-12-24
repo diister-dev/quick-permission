@@ -1,17 +1,17 @@
+import { describeError } from "../condition/condition.ts";
+import type {
+  Grant,
+  GrantProvider,
+  ProviderAccess,
+  ProviderObject,
+} from "../declare/grant.ts";
 import {
   type Compiled,
   type Expanded,
   listOfGrants,
   type Rejection,
   type ValidGrant,
-} from "../compile.ts";
-import { describeError } from "../condition.ts";
-import type {
-  Grant,
-  GrantProvider,
-  ProviderAccess,
-  ProviderObject,
-} from "../grant.ts";
+} from "./compile.ts";
 import type { Subject } from "./model.ts";
 
 export type ProviderFetchEvent = {

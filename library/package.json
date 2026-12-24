@@ -24,8 +24,10 @@
   },
   "files": [
     "dist",
-    "storage",
+    "condition",
+    "declare",
     "engine",
+    "storage",
     "*.ts",
     "README.md",
     "LICENSE"
