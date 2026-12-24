@@ -1092,11 +1092,15 @@ and rejects when it is not concrete) and `parent(name)` (the same for a
 parent). A rule that throws rejects the grant it ran for, and reaches
 `onError`.
 
-A rule without `perDocument` runs for every question, `decidable` or not. If it
-passes a question without a concrete document after it read `decidable`, the
-wildcard among `ids`, or a `doc()` that is not there, its answer is a guess:
+A rule without `perDocument` runs for every question, `decidable` or not. On a
+question without a concrete document, if it reads `decidable`, the wildcard
+among `ids`, or a `doc()` that is not there, its answer is a guess, a yes, a no
+or an error alike: `could` answers `true`, `reach` answers `"some"`, and
 `scope` refuses the key, as for a per-document rule without `rows`. Reading the
-id of a parent that was named is no guess. A
+id of a parent that was named is no guess. In a list, the rules of its `read`
+action run with the `key` of that action. A grant whose `when` holds a name
+that only the list's rules read gives no `read`: `scope` refuses it, unless
+another grant lets the subject read every row. A
 per-document rule runs only on a concrete document. On a list, its `rows`
 condition joins the grant's row filter. Without `rows`, the library cannot
 build an exact list, so `scope` refuses the key instead of returning rows it

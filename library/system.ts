@@ -425,8 +425,17 @@ export function createSystem<
               ],
             };
           }
-          const decision = await decide(model, [...parentIds, owner.wildcard]);
+          const rows = [...parentIds, owner.wildcard];
+          const decision = await decide(model, rows);
           if (!decision.ok) return decision;
+          const read =
+            model.read === undefined ? undefined : modelOf(model.read);
+          if (decision.lostOnRead !== null && read !== undefined) {
+            const readable = await decide(read, rows);
+            if (!readable.ok || !readable.open) {
+              return { ok: false, reasons: [decision.lostOnRead] };
+            }
+          }
           if (decision.unlistable !== undefined) {
             return {
               ok: false,
@@ -442,8 +451,6 @@ export function createSystem<
             };
           }
           const plan = planOf(decision.alternatives);
-          const read =
-            model.read === undefined ? undefined : modelOf(model.read);
 
           const project = async (
             doc: unknown,

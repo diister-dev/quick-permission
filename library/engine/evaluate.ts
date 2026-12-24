@@ -46,6 +46,7 @@ export type Decision =
       readonly alternatives: readonly Alternative[];
       readonly open: boolean;
       readonly unlistable: string | undefined;
+      readonly lostOnRead: string | null;
       readonly doc?: unknown;
       readonly input?: unknown;
     };
@@ -282,10 +283,12 @@ export function createEvaluator(
       const guess = (): void => {
         guessed = true;
       };
-      const ruleContext: RuleContext = {
+      const seen = concrete ? ids : watched(ids, refs, guess);
+      const contextOf = (key: string): RuleContext => ({
         ...context,
-        ids: concrete ? ids : watched(ids, refs, guess),
-        key: model.key,
+        ...(key !== model.key && { grant: { ...grant.source, key } }),
+        ids: seen,
+        key,
         get decidable() {
           if (!concrete) guess();
           return concrete;
@@ -309,11 +312,12 @@ export function createEvaluator(
           }
           return docOf(step);
         },
-      };
-      for (const rule of model.rules) {
+      });
+      for (const { rule, key } of model.rules) {
         if (rule.when !== undefined && !grant.when.includes(rule.when)) {
           continue;
         }
+        const ruleContext = contextOf(key);
         if (rule.perDocument && !concrete) {
           const rows = rule.rows?.(ruleContext);
           if (rows === undefined) {
@@ -332,9 +336,14 @@ export function createEvaluator(
           continue;
         }
         guessed = false;
-        const reason = refused(await rule.check(ruleContext), rule.name);
-        if (reason !== null) return deny(reason);
+        let reason: string | null = null;
+        try {
+          reason = refused(await rule.check(ruleContext), rule.name);
+        } catch (error) {
+          if (!guessed) throw error;
+        }
         if (guessed) unlistable ??= `rule "${rule.name}"`;
+        else if (reason !== null) return deny(reason);
       }
     }
 
@@ -423,6 +432,7 @@ export function createEvaluator(
     const alternatives: Alternative[] = [];
     let open = false;
     let unlistable: string | undefined;
+    let lostOnRead: string | null = null;
     let doc: Shown | undefined;
     let input: Shown | undefined;
     let granted = false;
@@ -462,6 +472,7 @@ export function createEvaluator(
       alternatives.push(verdict.alternative);
       open ||= verdict.open;
       unlistable ??= verdict.unlistable;
+      if (capability) lostOnRead ??= compiled.lostOnRead(grant);
       if (verdict.doc) doc = widened(doc, verdict.doc);
       if (verdict.input) input = widened(input, verdict.input);
     }
@@ -481,6 +492,7 @@ export function createEvaluator(
       alternatives,
       open,
       unlistable: open ? undefined : unlistable,
+      lostOnRead,
       ...(doc && { doc: shown(doc) }),
       ...(input && { input: shown(input) }),
     };

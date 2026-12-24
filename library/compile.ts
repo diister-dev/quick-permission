@@ -56,6 +56,8 @@ export interface Compiled {
     report?: (rejection: Rejection) => void,
     wanted?: (key: string) => boolean,
   ): readonly Expanded[];
+  // Why the read action of a list drops a grant the list accepts, or `null`.
+  lostOnRead(grant: ValidGrant): string | null;
   leadsTo(key: string): (candidate: string) => boolean;
   expandsFreely(key: string): boolean;
   ancestors(key: string): readonly string[];
@@ -134,7 +136,7 @@ function asRead(
   if (read === undefined || read.on !== model.on) return {};
   return {
     forbid: [...new Set([...model.forbid, ...read.forbid])],
-    rules: [...new Set([...model.rules, ...read.rules])],
+    rules: [...model.rules, ...read.rules],
     conditions: new Set([...model.conditions, ...read.conditions]),
   };
 }
@@ -561,6 +563,16 @@ export function compile(
     publish: publishGrant,
     children,
     expand,
+    lostOnRead(grant) {
+      const { read } = grant.key;
+      const action = read === undefined ? undefined : catalogue.get(read);
+      const unknown = grant.when.find(
+        (name) => action?.conditions.has(name) === false,
+      );
+      return unknown === undefined
+        ? null
+        : `condition "${unknown}" of "${grant.key.key}" is unknown to "${read}", which would drop the rows it lists`;
+    },
     leadsTo,
     expandsFreely: (key) => graph.dynamic.has(key),
     ancestors: (key) => graph.ancestors.get(key) ?? [],

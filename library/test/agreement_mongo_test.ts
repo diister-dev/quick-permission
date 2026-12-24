@@ -224,6 +224,12 @@ const RULES = [
       !context.decidable || holds(small, await context.doc()),
   }),
   defineRule({
+    name: "wary",
+    when: "wary",
+    check: async (context) =>
+      context.decidable && holds(small, await context.doc()),
+  }),
+  defineRule({
     name: "by-id",
     when: "byId",
     check: ({ ids }) => !ids[1].endsWith("1"),
@@ -239,7 +245,7 @@ const LISTED = [
   "lead",
   "crew",
 ];
-const UNLISTED = ["guessed", "titled", "hasty", "byId"];
+const UNLISTED = ["guessed", "titled", "hasty", "wary", "byId"];
 const DROPPED = ["seen", "writer", "watcher"];
 
 async function world(db: Db, random: Random) {

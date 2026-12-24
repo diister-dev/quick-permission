@@ -255,7 +255,7 @@ function buildKey(
     fields,
     input: action?.input === true,
     forbid,
-    rules,
+    rules: rules.map((rule) => ({ rule, key })),
     parents,
     conditions,
     expand: def.kind === "action" ? undefined : def.options.expand,

@@ -488,6 +488,84 @@ test("rule: one that looks at the document's id is refused in a list, whatever i
   assertEquals((await ctx.scope("pages.read", "space:2")).ok, false);
 });
 
+test("rule: a no given because the document is not known yet hides nothing a check accepts", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const checks = {
+    decidable: (context: RuleContext) => context.decidable,
+    ids: (context: RuleContext) => context.ids[0] === "memo:x",
+    doc: async (context: RuleContext) => (await context.doc()) !== null,
+  };
+  for (const [name, check] of Object.entries(checks)) {
+    const memos = permissions(memo, "memos", {
+      read: action({ rules: [defineRule({ name, check })] }),
+    });
+    const errors: unknown[] = [];
+    const ctx = createSystem({
+      permissions: [memos],
+      providers: [() => [memos.grant("read", { on: ALL })]],
+      hooks: { onError: (event) => errors.push(event) },
+    }).context({ subject: { id: "account:ada" } });
+    assertEquals((await ctx.check("memos.read", "memo:x")).ok, true, name);
+    assertEquals(await ctx.could("memos.read"), true, name);
+    assertEquals(await ctx.reach("memos.read"), "some", name);
+    assertEquals((await ctx.scope("memos.read")).ok, false, name);
+    assertEquals(errors, [], name);
+  }
+});
+
+test("list: a rule of its read action sees the key of that action", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const keys: string[] = [];
+  const notRead = defineRule({
+    name: "not-read",
+    check: ({ key, grant }) => {
+      keys.push(`${key} ${grant.key}`);
+      return key !== "memos.read";
+    },
+  });
+  const memos = permissions(memo, "memos", {
+    read: action({ rules: [notRead] }),
+    list: list("read", { rules: [notRead] }),
+  });
+  const ctx = createSystem({
+    permissions: [memos],
+    providers: [() => [memos.grant("list", { on: ALL })]],
+  }).context({ subject: { id: "account:ada" } });
+  assertEquals((await ctx.scope("memos.list")).ok, false);
+  assertEquals(keys, ["memos.list memos.list", "memos.read memos.read"]);
+});
+
+test("list: a condition its read action does not know refuses the query, unless every row can be read", async () => {
+  const memo = entity("memo", { load: (id) => ({ _id: id }) });
+  const bulk = defineRule({ name: "bulk", when: "bulk", check: () => true });
+  const memos = permissions(memo, "memos", {
+    read: action(),
+    list: list("read", { rules: [bulk] }),
+  });
+  const bulkGrant: Grant = {
+    key: "memos.list",
+    on: ["memo:*"],
+    when: ["bulk"],
+  };
+  const scopeWith = (...grants: Grant[]) =>
+    createSystem({ permissions: [memos], providers: [() => grants] })
+      .context({ subject: { id: "account:ada" } })
+      .scope("memos.list");
+  const reasons = [
+    'condition "bulk" of "memos.list" is unknown to "memos.read", which would drop the rows it lists',
+  ];
+  assertEquals(await scopeWith(bulkGrant), { ok: false, reasons });
+  assertEquals(
+    await scopeWith(bulkGrant, memos.grant("read", { on: "memo:1" })),
+    { ok: false, reasons },
+  );
+  for (const key of ["read", "list"] as const) {
+    const scope = await scopeWith(bulkGrant, memos.grant(key, { on: ALL }));
+    assert(scope.ok, key);
+    assertEquals(await scope.project({ _id: "memo:1" }), { _id: "memo:1" });
+  }
+});
+
 test("reach: an empty condition restricts no row", async () => {
   const ctx = contextWith(pages.grant("read", { on: ALL, where: {} }));
   assertEquals(await ctx.reach("pages.read"), "all");
