@@ -136,13 +136,21 @@ export function validateCondition(condition: unknown): void {
   inspect(condition, "$");
 }
 
-export function conditionProblem(condition: unknown): string | null {
+export function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function problemOf(read: () => unknown): string | null {
   try {
-    inspect(condition, "$");
+    read();
     return null;
   } catch (error) {
-    return error instanceof Error ? error.message : String(error);
+    return describeError(error);
   }
+}
+
+export function conditionProblem(condition: unknown): string | null {
+  return problemOf(() => inspect(condition, "$"));
 }
 
 const compiled = new Map<string, Tester>();
@@ -271,12 +279,7 @@ function valueImplies(
 }
 
 export function testProblem(condition: unknown, keys: KeyOrder): string | null {
-  try {
-    compileCondition(condition, keys);
-    return null;
-  } catch (error) {
-    return error instanceof Error ? error.message : String(error);
-  }
+  return problemOf(() => compileCondition(condition, keys));
 }
 
 // `keys` is the comparison both conditions are judged with. A condition that a

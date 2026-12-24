@@ -1,4 +1,4 @@
-import type { Condition } from "./condition.ts";
+import { type Condition, isRecord } from "./condition.ts";
 import { type MaybePromise, pathKey } from "./engine/loader.ts";
 import type {
   ConditionContext,
@@ -143,10 +143,6 @@ type LooseOptions = {
 
 type LooseRelation = RelationSpec<unknown, readonly string[]>;
 type LooseCondition = ConditionSpec<unknown>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function concreteIds(
   ids: readonly unknown[],

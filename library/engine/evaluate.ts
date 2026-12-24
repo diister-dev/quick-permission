@@ -2,6 +2,7 @@ import type { Compiled, Expanded, ValidGrant } from "../compile.ts";
 import {
   allOf,
   type Condition,
+  describeError,
   holds,
   isCondition,
   isEmpty,
@@ -25,7 +26,6 @@ import type {
 } from "./model.ts";
 import {
   callHook,
-  describeError,
   type Hooks,
   type ProviderCache,
   type Providers,

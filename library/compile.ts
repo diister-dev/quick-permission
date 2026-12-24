@@ -1,6 +1,7 @@
 import {
   type Condition,
   conditionProblem,
+  describeError,
   isCondition,
   isRecord,
   testProblem,
@@ -81,10 +82,6 @@ export function listOfGrants(value: unknown): readonly Grant[] {
     return [...(value as unknown as Iterable<Grant>)];
   }
   throw new Error("expected a list of grants");
-}
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function keyOf(grant: unknown): unknown {
@@ -319,25 +316,11 @@ export function admitGrant(
     const problem = conditionProblem(condition) ?? shapeProblem(condition);
     if (problem !== null) return fail(problem);
   }
-  for (const name of when ?? []) {
-    if (!model.conditions.has(name)) {
-      return fail(`condition "${name}" is declared by no rule of this key`);
-    }
-  }
-  if (input !== undefined) {
-    const problem = testProblem(input, "ignored");
-    if (problem !== null) return fail(problem);
-    if (model.kind === "action" && !model.input) {
-      return fail("an input constraint is set on a key that reads no input");
-    }
-  }
-  if (fields !== undefined) {
-    const malformed = fieldsProblem(fields);
-    if (malformed !== null) return fail(malformed);
-    if (model.kind === "action" && model.fields === null) {
-      return fail("a field list is set on a key that projects nothing");
-    }
-  }
+  const problem =
+    (input === undefined ? null : testProblem(input, "ignored")) ??
+    (fields === undefined ? null : fieldsProblem(fields)) ??
+    unreadProblem(model, { when: when ?? [], input, fields });
+  if (problem !== null) return fail(problem);
 
   return {
     ok: true,
@@ -398,6 +381,13 @@ function slotProblem(model: KeyModel, grant: ValidGrant): string | null {
       );
     if (!readable) return `constraint "${slot}" is read by no rule of this key`;
   }
+  return unreadProblem(model, grant);
+}
+
+function unreadProblem(
+  model: KeyModel,
+  grant: Pick<ValidGrant, "when" | "input" | "fields">,
+): string | null {
   for (const name of grant.when) {
     if (!model.conditions.has(name)) {
       return `condition "${name}" is declared by no rule of this key`;
@@ -433,7 +423,10 @@ export function compile(
         ? admitGrant(model, grant, refs)
         : { ok: false, problem: `unknown permission key "${key}"` };
     } catch (error) {
-      return { ok: false, problem: `unreadable grant: ${messageOf(error)}` };
+      return {
+        ok: false,
+        problem: `unreadable grant: ${describeError(error)}`,
+      };
     }
   }
 
@@ -465,7 +458,7 @@ export function compile(
     } catch (error) {
       report({
         grant: grant.source,
-        reason: `expand of "${grant.key.key}" failed: ${messageOf(error)}`,
+        reason: `expand of "${grant.key.key}" failed: ${describeError(error)}`,
         via: grant.key.key,
         error,
       });
