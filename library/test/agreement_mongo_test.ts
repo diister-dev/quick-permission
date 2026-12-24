@@ -1,12 +1,16 @@
 import process from "node:process";
 import { test } from "node:test";
 import { type Db, Long, MongoClient, ObjectId } from "mongodb";
+import { holds } from "../condition.ts";
 import {
   ALL,
   action,
+  bundle,
   type Condition,
   createSystem,
+  defineRule,
   entity,
+  external,
   type Grant,
   list,
   memory,
@@ -66,8 +70,14 @@ function documentOf({ chance, pick, some }: Random, index: number): Row {
     ...(chance(0.8) && { status: pick(STATUSES) }),
     ...(chance(0.8) && { size: pick([0, 1, 2]) }),
     ...(chance(0.8) && { tags: some(["x", "y", "z"], 3) }),
-    ...(chance(0.8) && { authorId: pick([...PEOPLE, "user:gone", null]) }),
-    ...(chance(0.8) && { readers: some(PEOPLE, 2) }),
+    ...(chance(0.8) && {
+      authorId: chance(0.15)
+        ? some(PEOPLE, 2)
+        : pick([...PEOPLE, "user:gone", null]),
+    }),
+    ...(chance(0.8) && {
+      readers: chance(0.15) ? pick(PEOPLE) : some(PEOPLE, 2),
+    }),
     ...(chance(0.8) && {
       shares: some(PEOPLE, 3).map((who) =>
         chance(0.1)
@@ -182,7 +192,35 @@ const FIELD_LISTS = [
   { shares: { revokedAt: true }, tags: true },
 ] as const;
 
+const small: Condition = { size: { $lte: 1 } };
+const RULES = [
+  defineRule({
+    name: "small-only",
+    when: "small",
+    perDocument: true,
+    check: async (context) => holds(small, await context.doc()),
+    rows: () => small,
+  }),
+  defineRule({
+    name: "titled-only",
+    when: "titled",
+    perDocument: true,
+    check: async (context) => !holds({ title: "title 1" }, await context.doc()),
+  }),
+  defineRule({
+    name: "odd-readers",
+    when: "odd",
+    check: (context) => context.subject.id !== "user:2",
+  }),
+];
+const LISTED = ["author", "reader", "same", "small", "odd"];
+const UNLISTED = ["guessed", "titled"];
+const DROPPED = ["seen", "writer", "watcher"];
+
 async function world(db: Db, random: Random) {
+  for (const name of ["documents", "links", "members"]) {
+    await db.collection(name).deleteMany({});
+  }
   const documents = Array.from({ length: 60 }, (_, index) =>
     documentOf(random, index),
   );
@@ -224,33 +262,60 @@ async function world(db: Db, random: Random) {
         foreignField: "userId",
         foreignCollection: "members",
         load: (row) =>
-          typeof row.authorId === "string"
-            ? members.filter((member) => member.userId === row.authorId)
-            : [],
+          members.filter(
+            (member) =>
+              typeof member.userId === "string" &&
+              [row.authorId].flat().includes(member.userId),
+          ),
       },
     },
     conditions: {
       author: { owner: "authorId" },
       reader: { member: "readers" },
+      same: { self: true },
+      guessed: { test: (row) => row.size === 1, whenUnknown: "allow" },
+      seen: { test: (row) => row.size === 1 },
+      writer: { owner: (row) => String([row.authorId].flat()[0]) },
+      watcher: { member: (row) => [row.readers].flat().map(String) },
     },
   });
+  const forbid = random.some(
+    ["author", "reader", "same", "guessed", "seen", "writer"] as const,
+    2,
+  );
   const docs = permissions(doc, "docs", {
-    read: action({ fields: "doc" }),
+    read: action({ fields: "doc", rules: RULES }),
     list: list("read"),
-    remove: action({ forbid: ["reader"] }),
+    remove: action({
+      forbid: random.chance(0.6) ? ["reader"] : forbid,
+      rules: RULES,
+    }),
+    every: bundle(["list", "remove"]),
   });
-  return { documents, docs, doc };
+  const rooms = permissions(space, "spaces", {
+    manage: bundle([external("docs.every")]),
+  });
+  return { documents, docs, doc, rooms };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
 
-function grantOf(random: Random, { docs }: World, id: string): Grant {
+function grantOf(random: Random, { rooms }: World, id: string): Grant {
   const { chance, pick } = random;
-  return docs.grant(pick(["read", "list", "list", "remove"]), {
+  if (chance(0.1)) {
+    return rooms.grant("manage", {
+      id,
+      on: pick([ALL, ...SPACES]),
+      ...(chance(0.5) && { where: { open: true } }),
+    });
+  }
+  const names = pick([LISTED, LISTED, LISTED, UNLISTED, DROPPED]);
+  return {
+    key: `docs.${pick(["read", "list", "list", "remove", "remove", "every"])}`,
     id,
     on: [
-      pick([ALL, SPACES[0], SPACES[1]]),
-      pick([ALL, ALL, ALL, "doc:a*", "doc:a1", "doc:b2"]),
+      pick(["space:*", ...SPACES]),
+      pick(["doc:*", "doc:*", "doc:*", "doc:a*", "doc:a1", "doc:b2"]),
     ],
     ...(chance(0.6) && { where: conditionOf(random) }),
     ...(chance(0.2) && { parents: { space: { open: { $ne: true } } } }),
@@ -259,12 +324,12 @@ function grantOf(random: Random, { docs }: World, id: string): Grant {
         ? { links: { audience: pick(["public", "team"]) } }
         : { authors: { team: pick(["red", "blue"]) } },
     }),
-    ...(chance(0.25) && { when: [pick(["author", "reader"] as const)] }),
-  });
+    ...(chance(0.35) && { when: [pick(names), pick(names)] }),
+  };
 }
 
 function withFields(random: Random, grant: Grant): Grant {
-  return grant.key === "docs.remove" || random.chance(0.3)
+  return !["docs.read", "docs.list"].includes(grant.key) || random.chance(0.3)
     ? grant
     : { ...grant, fields: random.pick(FIELD_LISTS) };
 }
@@ -303,24 +368,32 @@ test(
     await client.connect();
     const db = client.db(`qp_agreement_${process.pid}_${SEED}`);
     try {
-      await db.dropDatabase();
       const random = generator(SEED);
-      const here = await world(db, random);
+      let here = await world(db, random);
       let shown = 0;
+      let refused = 0;
 
       for (let round = 0; round < ROUNDS; round++) {
+        if (round > 0 && round % 10 === 0) here = await world(db, random);
         const grants = Array.from(
           { length: random.pick([1, 1, 2, 3]) },
           (_, index) => withFields(random, grantOf(random, here, `g${index}`)),
         );
-        const subject = { id: random.pick(PEOPLE) };
+        const subject = { id: random.pick([...PEOPLE, "doc:a1", "doc:b2"]) };
         const contextOf = (held: readonly Grant[]) =>
           createSystem({
-            permissions: [here.docs],
+            permissions: [here.docs, here.rooms],
             providers: [() => held],
             storage: mongo(),
           }).context({ subject });
         const ctx = contextOf(grants);
+        // The declared default of a condition without rows: a list never shows
+        // what it alone opens.
+        const listable = contextOf(
+          grants.filter(
+            (grant) => !grant.when?.some((name) => DROPPED.includes(name)),
+          ),
+        );
         const alone = grants.map((grant) => contextOf([grant]));
         const spaceId = random.pick(SPACES);
         const rows = here.documents.filter((row) => row.spaceId === spaceId);
@@ -328,15 +401,30 @@ test(
           `QP_SEED=${SEED} round ${round}: ${subject.id} ${spaceId} ${JSON.stringify(grants)}`;
 
         for (const key of ["docs.list", "docs.remove"] as const) {
-          const checked: string[] = [];
-          for (const row of rows) {
-            const answer = await ctx.check(key, spaceId, row._id);
-            if (answer.ok) checked.push(row._id);
-          }
-          checked.sort();
+          const accepted = async (by: typeof ctx) => {
+            const ids: string[] = [];
+            for (const row of rows) {
+              const answer = await by.check(key, spaceId, row._id);
+              if (answer.ok) ids.push(row._id);
+            }
+            return ids.sort();
+          };
+          const checked = await accepted(listable);
           shown += checked.length;
+          const allowedOneByOne = await accepted(ctx);
+
+          const reach = await ctx.reach(key, spaceId);
+          assertEquals(await ctx.could(key, spaceId), reach !== "none");
+          if (reach === "all") {
+            assertEquals(allowedOneByOne.length, rows.length, story());
+          }
+          if (reach === "none") assertEquals(checked, [], story());
 
           const scope = await ctx.scope(key, spaceId);
+          if (!scope.ok && scope.reasons[0]?.includes("decides per document")) {
+            refused++;
+            continue;
+          }
           const listed = scope.ok
             ? await db
                 .collection<Row>("documents")
@@ -375,7 +463,7 @@ test(
             const projected = await scope.project(row);
             assertEquals(
               projected !== null,
-              checked.includes(row._id),
+              allowedOneByOne.includes(row._id),
               `the projection and the check, ${story()}`,
             );
             if (projected === null) continue;
@@ -393,6 +481,7 @@ test(
         }
       }
       assert(shown > 0, "the grants never showed a document");
+      assert(refused < ROUNDS, "most lists were refused");
     } finally {
       await db.dropDatabase();
       await client.close();
