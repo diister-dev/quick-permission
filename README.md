@@ -428,7 +428,7 @@ console.log((await bob.check("workspaces.documents.update", W1, "document:d1", e
 // false
 const editable = await bob.scope("workspaces.documents.update", W1);
 console.log(editable.ok && editable.query);
-// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
+// { filter: { $and: [{ authorId: { $eq: "account:bob", $not: { $type: "array" } } }] } }
 ```
 
 **Ownership** (`belongsTo`) says what an entity belongs to. It is read only by
@@ -727,7 +727,7 @@ console.log(await reader.ask("workspaces.documents.read", [W1, "document:d2"]));
 const page = await reader.scope("workspaces.documents.list", W1);
 if (page.ok) {
   console.log(page.grants, page.query);
-  // ["own"] { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
+  // ["own"] { filter: { $and: [{ authorId: { $eq: "account:bob", $not: { $type: "array" } } }] } }
   const docs = [...db.documents.values()].filter((doc) => doc.workspaceId === W1);
   reader.seed(document, docs, W1);
   console.log(await page.projectAll(docs));
@@ -848,20 +848,24 @@ holds this condition". An alternative with neither opens the whole list.
 
 **`mongo(options)`** returns `{ filter }` or `{ stages }`, never both:
 
-- without a relation, `{ filter }`: `collection.find(filter)`;
+- without a relation, `{ filter }`: `collection.find({ $and: [mine, filter] })`.
+  A spread, `{ ...mine, ...filter }`, keeps one of two fields of the same name:
+  a grant on `workspaceId` would replace your own. So the filter is empty or
+  holds one key, `$and`, which no field of yours can meet; do not spread it
+  beside another `$and`;
 - with a relation, `{ stages }`, the pipeline: a first `$match` on the entity
   (empty when an alternative has no condition on it), one `$lookup` per
-  relation, then a `$match` that keeps each alternative's conditions together.
-  Run `collection.aggregate(stages)`. There is no `filter` then: a query
-  without the joins would show too much. The first stage only saves work; the
-  last one makes the list exact.
+  relation, a `$match` that keeps each alternative's conditions together, and
+  an `$unset` that takes the joined rows off again. Run
+  `collection.aggregate([{ $match: mine }, ...stages])`, every stage in order.
+  There is no `filter` then: a query without the joins would show too much.
 
 A relation without `foreignCollection` joins the entity's own collection. Its
 `$lookup` reads `from: "<self>"`: replace the placeholder with the name of the
 collection you query, or set `sameCollection` when every such relation of the
-system lives in one collection. `alias(relation)` names the joined array
-(default: `_<relation id>`). The joined arrays stay on the returned rows; add
-a `$project` if you do not want them.
+system lives in one collection. `alias(relation)` names the joined array while
+the pipeline runs (default: `_<relation id>`); it must not be a field of the
+entity, which the join would replace.
 
 ```ts
 import type { Collection } from "mongodb";
@@ -903,7 +907,8 @@ if (shared.ok && "stages" in shared.query) {
   // [{"$match":{}},
   //  {"$lookup":{"from":"links","localField":"_id","foreignField":"documentId",
   //   "pipeline":[{"$match":{"kind":"share"}}],"as":"_links_of_document"}},
-  //  {"$match":{"_links_of_document":{"$elemMatch":{"kind":"share","audience":"public"}}}}]
+  //  {"$match":{"_links_of_document":{"$elemMatch":{"kind":"share","audience":"public"}}}},
+  //  {"$unset":["_links_of_document"]}]
   const keeps = memory().compile(shared.plan);
   const visible = [...db.documents.values()].filter((doc) =>
     keeps(doc, () => db.links.filter((link) => link.documentId === doc._id)),

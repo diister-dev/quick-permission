@@ -8,6 +8,7 @@ import {
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
 import { createFixture } from "./+fixture.ts";
+import { filterOf } from "./+query.ts";
 
 const ACME = "entreprise:e1";
 const GLOBEX = "entreprise:e2";
@@ -119,7 +120,7 @@ test("evolution: a resource that leaves the tenant leaves every role of that ten
     .context({ subject: { id: "user:author" } })
     .scope("expositions.list");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { entrepriseId: ACME } });
+  assertEquals(filterOf(scope.query), { entrepriseId: ACME });
 });
 
 test("evolution: a subject that leaves the tenant holds nothing on the next request", async () => {

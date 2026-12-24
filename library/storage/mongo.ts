@@ -35,6 +35,13 @@ function any(parts: readonly MongoFilter[]): MongoFilter {
   return parts.length === 1 ? parts[0] : { $or: parts };
 }
 
+// One `$and` holds the whole filter: a caller who spreads it beside a field of
+// their own would lose any field, or `$or`, the two have in common.
+function sealed(filter: MongoFilter): MongoFilter {
+  const [first, ...others] = Object.keys(filter);
+  return first === "$and" && others.length === 0 ? filter : { $and: [filter] };
+}
+
 function checked(condition: Condition): Condition {
   validateCondition(condition);
   return condition;
@@ -133,7 +140,7 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
       }
       const relations = relationsOf(plan);
       if (relations.length === 0) {
-        return { filter: any(plan.alternatives.map(matchOf)) };
+        return { filter: sealed(any(plan.alternatives.map(matchOf))) };
       }
       const own = plan.alternatives
         .map((alternative) => alternative.where)
@@ -145,6 +152,7 @@ export function mongo(options: MongoOptions = {}): StorageAdapter<MongoQuery> {
           { $match: common },
           ...relations.map(lookup),
           { $match: any(plan.alternatives.map(matchOf)) },
+          { $unset: relations.map(alias) },
         ],
       };
     },

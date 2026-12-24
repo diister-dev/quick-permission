@@ -112,7 +112,7 @@ test("scope: a bulk action gets the same row filter as a list", async () => {
   const ctx = system.context({ subject: { id: "user:9" } });
   const scope = await ctx.scope("notes.update");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { status: "draft" } });
+  assertEquals(filterOf(scope.query), { status: "draft" });
   const allowed = await scope.projectAll(space.all);
   assertEquals(
     allowed.map((doc) => doc._id),

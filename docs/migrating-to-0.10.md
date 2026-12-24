@@ -399,7 +399,7 @@ held.set("account:bob", [documents.grant("list", { on: [W1, ALL], when: ["author
 const ctx = system.context({ subject: { id: "account:bob" } });
 const scope = await ctx.scope("workspaces.documents.list", W1);
 console.log(scope.ok && scope.query);
-// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
+// { filter: { $and: [{ authorId: { $eq: "account:bob", $not: { $type: "array" } } }] } }
 ```
 
 `check` with a wildcard id returns `ok: false` and names `could`, `reach` and
@@ -416,7 +416,8 @@ across grants, separately: a row matching the document condition of one grant
 and the joined condition of another passed the filter. 0.10 keeps each
 grant's conditions in one alternative. The pipeline always starts with a
 `$match`, empty when an alternative has no condition on the document, and
-ends with one `$match` that is an `$or` of the alternatives.
+ends with one `$match` that is an `$or` of the alternatives, then an `$unset`
+of the joined rows: a returned row no longer carries them.
 What to do: run `stages` as given, never edit them; update tests that compare
 pipelines; replace the `"<self>"` placeholder of same-collection lookups, or
 set `mongo({ sameCollection })`.

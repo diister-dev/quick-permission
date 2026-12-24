@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import { ALL, action, createSystem, entity, permissions } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { filterOf } from "./+query.ts";
 
 test("capability query: loads no document", async () => {
   let fetches = 0;
@@ -40,7 +41,7 @@ test("capability query: a where is exposed as the row filter", async () => {
   assertEquals(await ctx.could("roles.read"), true);
   const scope = await ctx.scope("roles.read");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { level: "admin" } });
+  assertEquals(filterOf(scope.query), { level: "admin" });
 });
 
 test("capability query: a grant without constraints answers yes", async () => {

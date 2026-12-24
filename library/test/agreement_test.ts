@@ -645,7 +645,7 @@ test("scope: a pattern reaches the query as it was written", async () => {
     }).context({ subject: { id: "account:ada" } });
     const scope = await ctx.scope("notes.list");
     assert(scope.ok);
-    assertEquals(scope.query, { filter: { text } });
+    assertEquals(filterOf(scope.query), { text });
   }
 });
 
