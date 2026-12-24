@@ -99,28 +99,87 @@ if (scope.ok) {
 }
 ```
 
-The example uses the in-memory adapter so that it runs as is. The default
-adapter is `mongo()`. Its query is a `{ filter }` for `find`, or, when a grant
-follows a relation, `{ stages }` for `aggregate`:
+**Ids are `type:id`, in the database too.** The `_id` above is `"document:d1"`,
+not `"d1"` nor an `ObjectId`. With other ids every check refuses, while
+`scope.query` cannot tell and shows them. If yours look different, declare
+[your convention](https://github.com/diister-dev/quick-permission/blob/develop/docs/guide.md#reference-convention) first.
+
+## A list on MongoDB
+
+The example above filters in memory so that it runs as is. The default adapter
+is `mongo()`. Its query is `{ filter }`, for `find`, or `{ stages }`, for
+`aggregate`, when a grant follows a relation. Here Ada lists the published
+documents, and anyone else those with a public link:
 
 ```ts
-const onMongo = createSystem({
-  permissions: [documents],
-  providers: [
-    () => [
-      documents.grant("list", {
-        on: ["workspace:w1", ALL],
-        where: { status: "published" },
-      }),
+import {
+  ALL,
+  action,
+  createSystem,
+  entity,
+  list,
+  permissions,
+} from "@diister/quick-permission";
+import type { Db } from "mongodb";
+
+type Document = { _id: string; workspaceId: string; title: string; status: string };
+type Link = { _id: string; documentId: string; audience: string; token: string };
+
+function documentsOf(db: Db) {
+  const collection = db.collection<Document>("documents");
+  const links = db.collection<Link>("links");
+
+  const workspace = entity("workspace", {});
+  const document = workspace.child("document", {
+    load: (workspaceId, id) => collection.findOne({ _id: id, workspaceId }),
+    relations: {
+      links: {
+        localField: "_id",
+        foreignField: "documentId",
+        foreignCollection: "links",
+        load: (doc) => links.find({ documentId: doc._id }).toArray(),
+      },
+    },
+  });
+  const documents = permissions(document, "workspaces.documents", {
+    read: action({ fields: "doc" }),
+    list: list("read"),
+  });
+  const system = createSystem({
+    permissions: [documents],
+    providers: [
+      (subject) => [
+        subject.id === "account:ada"
+          ? documents.grant("list", { on: [ALL, ALL], where: { status: "published" } })
+          : documents.grant("list", { on: [ALL, ALL], related: { links: { audience: "public" } } }),
+      ],
     ],
-  ],
-});
-const listed = await onMongo
-  .context({ subject: { id: "account:ada" } })
-  .scope("workspaces.documents.list", "workspace:w1");
-console.log(listed.ok && listed.query);
-// { filter: { status: "published" } }
+  });
+
+  return async function listDocuments(accountId: string, workspaceId: string) {
+    const ctx = system.context({ subject: { id: accountId } });
+    const scope = await ctx.scope("workspaces.documents.list", workspaceId);
+    if (!scope.ok) return [];
+
+    const mine = { workspaceId };
+    const { query } = scope;
+    const rows =
+      "filter" in query
+        ? await collection.find({ $and: [mine, query.filter] }).toArray()
+        : await collection.aggregate<Document>([{ $match: mine }, ...query.stages]).toArray();
+    return scope.projectAll(rows);
+  };
+}
 ```
+
+- **Your own filter is needed:** the query says what the grants allow, not which
+  workspace the page shows.
+- **Combine the two with `$and`.** A spread, `{ ...mine, ...theirs }`, keeps only
+  one of two conditions on the same field, and shows another workspace's rows.
+- **Return what `projectAll` gives.** The rows of `find` and `aggregate` are
+  whole documents: only `projectAll` leaves out the fields a grant hides.
+- **Run every stage, in order.** The last ones make the list exact, and take the
+  joined links, with their tokens, off the rows.
 
 ## The pieces
 
@@ -150,18 +209,21 @@ A context answers five questions:
 
 - **Deny by default.** Without a grant that passes, the answer is no. A
   provider or a loader that throws never grants a right.
-- **A list may show less than a check allows, never more.** When a query cannot
-  tell a row a check would refuse, `scope` refuses the key and says why.
+- **A list may show less than a check allows, never more**, on ids that follow
+  the convention. When a grant or a rule cannot become a query, `scope` refuses
+  the key and says why.
 - **An invalid grant is dropped and reported**, never read in part.
-- **Fields are an allow-list.** A field that is not granted is never returned.
+- **Fields are an allow-list**, for `check`, `project` and `projectAll`: they
+  leave out a field that is not granted. The rows of `scope.query` come from
+  your database whole, and a grant without `fields` shows every field.
 
 The guide names
 [the test behind each guarantee](https://github.com/diister-dev/quick-permission/blob/develop/docs/guide.md#guarantees).
 
 ## What stays your job
 
-- `scope.query` does not select the children of the parents you named: add
-  `{ workspaceId }` to your own query.
+- `scope.query` does not select the children of the parents you named: join
+  `{ workspaceId }` to it with `$and`.
 - A list reads the collection, a check reads `load`. If `load` hides a stored
   row, such as a soft-deleted one, put the same condition in your own query.
 - A check trusts the joined rows the `load` of a relation returns.

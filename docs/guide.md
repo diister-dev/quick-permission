@@ -1197,8 +1197,9 @@ Each of these is held by the test suite in `library/test/`.
   and `memory()` keep the same rows (`list_equals_check_mongo_test.ts` draws
   documents, grants and rules at random; `storage_adapters_test.ts`: "storage:
   each alternative keeps its own conditions together").
-- **Fields are an allow-list.** A field missing from `fields` is never
-  returned, and a refused grant never widens the fields of another
+- **Fields are an allow-list.** `check`, `project` and `projectAll` leave out a
+  field missing from `fields`; `scope.query` selects whole rows, so return what
+  `projectAll` gives. A refused grant never widens the fields of another
   (`api_test.ts`: "update: the body is reduced to the granted fields";
   `provider_test.ts`: "a rejected grant never widens the projected fields of
   an accepted one").

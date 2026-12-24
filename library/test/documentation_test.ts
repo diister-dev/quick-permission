@@ -1,12 +1,16 @@
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { type Db, MongoClient } from "mongodb";
 import ts from "typescript";
 import * as library from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
 
+const MONGO_URL =
+  process.env.MONGO_URL ?? "mongodb://localhost:27017/?directConnection=true";
 const PACKAGE = '"@diister/quick-permission"';
 const LIBRARY = fileURLToPath(new URL("..", import.meta.url));
 const IMPORT = /^import [^;]+;\n/gm;
@@ -102,7 +106,7 @@ function agrees(actual: string, expected: string): boolean {
   );
 }
 
-async function run({ source }: Example): Promise<string[]> {
+async function load(source: string): Promise<Record<string, unknown>> {
   const folder = await mkdtemp(join(tmpdir(), "quick-permission-"));
   const file = join(folder, "example.ts");
   const mod = JSON.stringify(new URL("../mod.ts", import.meta.url).href);
@@ -112,17 +116,69 @@ async function run({ source }: Example): Promise<string[]> {
 const console = { log: (...args: unknown[]) => logged.push(args) };
 ${source.replaceAll(PACKAGE, mod)}`,
   );
-  const { logged } = (await import(pathToFileURL(file).href)) as {
+  return await import(pathToFileURL(file).href);
+}
+
+async function run({ source }: Example): Promise<string[]> {
+  const { logged } = (await load(source)) as {
     readonly logged: readonly unknown[][];
   };
   return logged.map((args) => bare(args.map(written).join("")));
 }
 
+const read = (page: string) =>
+  readFile(new URL(`../../${page}`, import.meta.url), "utf8");
+
+test("documentation: the MongoDB list of the README shows the right rows, whole workspaces and secrets apart", async () => {
+  const blocks = blocksOf(await read("README.md"));
+  const source = blocks.find((code) => code.includes("function documentsOf("));
+  assert(source, "the README has a list on MongoDB");
+  const { documentsOf } = (await load(
+    `${source}\nexport { documentsOf };\n`,
+  )) as {
+    documentsOf: (
+      db: Db,
+    ) => (accountId: string, workspaceId: string) => Promise<unknown[]>;
+  };
+  const client = await new MongoClient(MONGO_URL).connect();
+  const db = client.db(`qp_readme_${Date.now()}`);
+  try {
+    const doc = (id: string, workspace: string, status: string) => ({
+      _id: `document:${id}`,
+      workspaceId: `workspace:${workspace}`,
+      title: id,
+      status,
+    });
+    const draft = doc("d1", "w1", "draft");
+    const published = doc("d2", "w1", "published");
+    const elsewhere = doc("d3", "w2", "published");
+    type Stored = { _id: string };
+    await db
+      .collection<Stored>("documents")
+      .insertMany([draft, published, elsewhere]);
+    await db.collection<Stored & { documentId: string }>("links").insertMany(
+      [draft, elsewhere].map(({ _id }) => ({
+        _id: `link:${_id}`,
+        documentId: _id,
+        audience: "public",
+        token: "secret",
+      })),
+    );
+    const listDocuments = documentsOf(db);
+    assertEquals(await listDocuments("account:ada", "workspace:w1"), [
+      published,
+    ]);
+    assertEquals(await listDocuments("account:guest", "workspace:w1"), [draft]);
+  } finally {
+    await db.dropDatabase();
+    await client.close();
+  }
+});
+
 test("documentation: every example compiles, runs and prints what its comments say", async () => {
   const examples: Example[] = [];
   for (const page of ["README.md", "docs/guide.md"]) {
-    const path = new URL(`../../${page}`, import.meta.url);
-    examples.push(...examplesOf(page, await readFile(path, "utf8")));
+    examples.push(...examplesOf(page, await read(page)));
   }
   assertEquals(typeErrors(examples), []);
   for (const example of examples) {
