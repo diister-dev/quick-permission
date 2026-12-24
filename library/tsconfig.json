@@ -23,7 +23,6 @@
     "storage",
     "engine",
     "examples",
-    "sift",
     "*.ts",
     "test",
     "scripts"

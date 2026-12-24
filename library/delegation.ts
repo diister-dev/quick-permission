@@ -130,7 +130,7 @@ function restrictionsCover(held: ValidGrant, asked: ValidGrant): boolean {
   for (const [slot, condition] of Object.entries(held.slots)) {
     if (!implies(asked.slots[slot], condition)) return false;
   }
-  if (!implies(asked.input, held.input)) return false;
+  if (!implies(asked.input, held.input, "ignored")) return false;
   if (held.payload !== undefined && !deepEqual(asked.payload, held.payload)) {
     return false;
   }

@@ -1,4 +1,4 @@
-export type { Condition } from "./condition.ts";
+export type { Condition, KeyOrder } from "./condition.ts";
 export { implies } from "./condition.ts";
 export type {
   Boundary,

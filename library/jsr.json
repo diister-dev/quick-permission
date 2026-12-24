@@ -11,7 +11,6 @@
       "*.ts",
       "storage/**/*.ts",
       "engine/**/*.ts",
-      "sift/**/*.ts",
       "README.md",
       "LICENSE",
       "jsr.json"

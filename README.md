@@ -787,9 +787,29 @@ written, and the two engines differ:
 Keep to simple anchored patterns, such as `^invoice-`. A pattern JavaScript
 itself cannot read is refused with its grant.
 
-Values are compared within one type, as MongoDB does: numbers (`Long` and
-`bigint` included), dates, strings and ids are never equal to one another nor
-ordered together.
+Values are compared within one type, as MongoDB does: numbers (`Long`,
+`Decimal128` and `bigint` included), dates, strings and ids are never equal to
+one another nor ordered together.
+
+An object given as a value is compared whole. In `where`, `parents` and
+`related`, the order of its keys counts, as in MongoDB:
+`{ size: { x: 1, y: 2 } }` does not hold on `{ size: { y: 2, x: 1 } }`. In an
+`input` condition it does not count, at any depth, since the author of a request
+chooses it. For every operator of an `input` condition, a key set to `undefined`
+counts as missing. Lists keep their order
+in both, and a key more, even `null`, makes another object: `{ $ne: { x: 1 } }`
+holds on `{ x: 1, y: null }`. `implies` takes the comparison as its third
+argument, `"kept"` by default or `"ignored"` for two `input` conditions, and
+delegation uses the right one for each.
+
+A pattern stands on its own (`{ name: /^a/ }`), in `$regex`, `$in`,
+`$nin`, `$all` or `$not`; under `$eq` it is a stored pattern to be equal to, and
+`$ne` refuses it.
+
+The meaning of the operators, that `implies` never answers `true` wrongly, and
+that the order of its keys never changes what an `input` gets, are proved on a
+formal model. `test/model_test.ts` compares the code and
+MongoDB with verdicts computed from that model.
 
 `implies(narrow, wide)` tells whether a condition is at least as strict as
 another. It is the test delegation uses. It answers `true` when every clause
@@ -1288,8 +1308,8 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   by hand.
 - **`ALL` is the string `"all"`.** An entity whose reference is literally
   `"all"` cannot be told apart from it in `set.grant`.
-- **Two objects with the same fields in another order** are equal for a check,
-  not for MongoDB.
+- **Two objects with the same fields in another order** are equal in an `input`
+  condition. In `where`, `parents` and `related` they differ, as in MongoDB.
 - **`typedRefs` keeps `*` for wildcards.** A wildcard is one `*` at the end. A
   grant on `"document:a**"`, `"document:*a"` or `"document:a*b"` is refused,
   so an id that holds a `*` needs another `RefConvention`.

@@ -1,9 +1,20 @@
-import sift from "./sift/index.ts";
-import { bsonType } from "./sift/utils.ts";
+import {
+  bsonType,
+  isRecord,
+  type KeyOrder,
+  type Reading,
+  same,
+} from "./bson.ts";
+import {
+  type Condition,
+  GROUPS,
+  holdsOperators,
+  isCondition,
+  matcherOf,
+  type Tester,
+} from "./matcher.ts";
 
-export type Condition = Readonly<Record<string, unknown>>;
-
-export type Tester = (doc: unknown) => boolean;
+export { type Condition, isCondition, isRecord, type KeyOrder, type Tester };
 
 const OPERATORS: ReadonlySet<string> = new Set([
   "$eq",
@@ -31,17 +42,9 @@ const COMPILED_LIMIT = 512;
 
 type Clause = readonly [field: string, value: unknown];
 
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function isPlain(value: object): boolean {
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
-}
-
-export function isCondition(value: unknown): value is Condition {
-  return isRecord(value) && (isPlain(value) || Object.keys(value).length > 0);
 }
 
 function isReadable(value: object): boolean {
@@ -144,15 +147,12 @@ export function conditionProblem(condition: unknown): string | null {
 
 const compiled = new Map<string, Tester>();
 
-function build(condition: unknown): Tester {
-  return (sift as (query: unknown) => Tester)(condition);
-}
-
-function buildCached(condition: unknown): Tester {
-  const signature = JSON.stringify(condition);
+function buildCached(condition: unknown, keys: KeyOrder): Tester {
+  const text = JSON.stringify(condition);
+  const signature = `${keys} ${text}`;
   const known = compiled.get(signature);
   if (known) return known;
-  const tester = build(JSON.parse(signature));
+  const tester = matcherOf(JSON.parse(text), keys);
   if (compiled.size >= COMPILED_LIMIT) {
     const oldest = compiled.keys().next();
     if (!oldest.done) compiled.delete(oldest.value);
@@ -161,21 +161,65 @@ function buildCached(condition: unknown): Tester {
   return tester;
 }
 
-export function prepareCondition(condition: unknown): () => Tester {
+export function prepareCondition(
+  condition: unknown,
+  keys: KeyOrder = "kept",
+): () => Tester {
   const plain = inspect(condition, "$");
   let tester: Tester | undefined;
   return () => {
-    tester ??= plain ? buildCached(condition) : build(condition);
+    tester ??= plain
+      ? buildCached(condition, keys)
+      : matcherOf(condition, keys);
     return tester;
   };
 }
 
-export function compileCondition(condition: unknown): Tester {
-  return prepareCondition(condition)();
+export function compileCondition(
+  condition: unknown,
+  keys: KeyOrder = "kept",
+): Tester {
+  return prepareCondition(condition, keys)();
 }
 
-export function holds(condition: Condition, doc: unknown): boolean {
-  return compileCondition(condition)(doc);
+export function holds(
+  condition: Condition,
+  doc: unknown,
+  keys: KeyOrder = "kept",
+): boolean {
+  return compileCondition(condition, keys)(doc);
+}
+
+// The fields and the operators of a condition never have an order. The keys of
+// the values it compares with have one, or not, as when the condition is judged.
+function sameCondition(a: unknown, b: unknown, reading: Reading): boolean {
+  if (!isCondition(a) || !isCondition(b)) return same(a, b, reading);
+  const names = Object.keys(a);
+  return (
+    names.length === Object.keys(b).length &&
+    names.every((name) => {
+      if (!Object.hasOwn(b, name)) return false;
+      const [left, right] = [a[name], b[name]];
+      const listed = GROUPS.has(name) || name === "$all";
+      if (listed && Array.isArray(left) && Array.isArray(right)) {
+        const alike = name === "$all" ? sameOperand : sameCondition;
+        return (
+          left.length === right.length &&
+          left.every((part, index) => alike(part, right[index], reading))
+        );
+      }
+      if (name === "$elemMatch") return sameCondition(left, right, reading);
+      const nests = name === "$not" || !name.startsWith("$");
+      return (nests ? sameOperand : same)(left, right, reading);
+    })
+  );
+}
+
+function sameOperand(a: unknown, b: unknown, reading: Reading): boolean {
+  if (holdsOperators(a) && holdsOperators(b)) {
+    return sameCondition(a, b, reading);
+  }
+  return !holdsOperators(a) && !holdsOperators(b) && same(a, b, reading);
 }
 
 function clausesOf(condition: Condition): Clause[] {
@@ -185,9 +229,11 @@ function clausesOf(condition: Condition): Clause[] {
       field === "$and" &&
       Array.isArray(value) &&
       value.length > 0 &&
-      value.every(isRecord)
+      value.every(isCondition)
     ) {
       for (const part of value) clauses.push(...clausesOf(part));
+    } else if (field === "$regex") {
+      clauses.push([field, [value, condition.$options]]);
     } else {
       clauses.push([field, value]);
     }
@@ -196,39 +242,62 @@ function clausesOf(condition: Condition): Clause[] {
 }
 
 function acceptedValues(value: unknown): readonly unknown[] | undefined {
-  if (!isRecord(value)) return [value];
+  if (!holdsOperators(value)) return [value];
   const operators = Object.keys(value);
   if (operators.length !== 1) return undefined;
-  if (operators[0] === "$eq") return [value.$eq];
-  if (operators[0] === "$in" && Array.isArray(value.$in)) return value.$in;
-  return undefined;
+  // A pattern under $eq is a stored pattern, not the texts it matches.
+  if (operators[0] === "$eq" && !(value.$eq instanceof RegExp)) {
+    return [value.$eq];
+  }
+  return operators[0] === "$in" &&
+    Array.isArray(value.$in) &&
+    !value.$in.some(holdsOperators)
+    ? value.$in
+    : undefined;
 }
 
-function valueImplies(narrow: unknown, wide: unknown): boolean {
-  if (deepEqual(narrow, wide)) return true;
+function valueImplies(
+  narrow: unknown,
+  wide: unknown,
+  reading: Reading,
+): boolean {
+  if (sameOperand(narrow, wide, reading)) return true;
   const allowed = acceptedValues(wide);
   const wanted = acceptedValues(narrow);
   if (allowed === undefined || wanted === undefined) return false;
-  if (wanted.some((value) => isRecord(value) || Array.isArray(value))) {
-    return false;
-  }
   return wanted.every((value) =>
-    allowed.some((candidate) => deepEqual(candidate, value)),
+    allowed.some((candidate) => same(candidate, value, reading)),
   );
 }
 
-export function implies(narrow: unknown, wide: unknown): boolean {
+function isWellFormed(condition: unknown, keys: KeyOrder): boolean {
+  try {
+    compileCondition(condition, keys);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// `keys` is the comparison both conditions are judged with. A condition that a
+// check refuses implies nothing, and nothing implies it.
+export function implies(
+  narrow: unknown,
+  wide: unknown,
+  keys: KeyOrder = "kept",
+): boolean {
   if (wide === undefined) return true;
-  if (narrow === undefined) return false;
-  if (!isRecord(wide) || !isRecord(narrow)) return deepEqual(narrow, wide);
+  if (!isCondition(wide) || !isCondition(narrow)) return false;
+  if (!isWellFormed(wide, keys) || !isWellFormed(narrow, keys)) return false;
+  const reading: Reading = { keys };
   const held = clausesOf(narrow);
   return clausesOf(wide).every(([field, value]) =>
     held.some(
       ([candidate, own]) =>
         candidate === field &&
         (field.startsWith("$")
-          ? deepEqual(own, value)
-          : valueImplies(own, value)),
+          ? sameCondition({ [field]: own }, { [field]: value }, reading)
+          : valueImplies(own, value, reading)),
     ),
   );
 }
