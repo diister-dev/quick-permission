@@ -222,6 +222,9 @@ The guide names
 
 ## What stays your job
 
+- Never put a `$and` of your own beside a spread of `query.filter`: an object holds
+  one `$and`, so the last one written drops the other, and the permission may be
+  the one lost. Write `{ $and: [mine, query.filter] }`.
 - `scope.query` does not select the children of the parents you named: join
   `{ workspaceId }` to it with `$and`.
 - A list reads the collection, a check reads `load`. If `load` hides a stored
