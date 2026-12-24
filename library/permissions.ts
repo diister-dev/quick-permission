@@ -82,7 +82,10 @@ export function list<const O extends BundleOptions = Record<never, never>>(
   };
 }
 
-type DropLast<T extends Path> = T extends readonly [...infer Head, unknown]
+export type DropLast<T extends Path> = T extends readonly [
+  ...infer Head,
+  unknown,
+]
   ? Head extends Path
     ? Head
     : readonly []

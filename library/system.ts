@@ -21,7 +21,7 @@ import type { EntityModel, KeyModel, Scope, Subject } from "./engine/model.ts";
 import { createProviders, type Hooks } from "./engine/providers.ts";
 import type { Path } from "./entity.ts";
 import type { Grant, GrantProvider } from "./grant.ts";
-import type { AnyPermissionSet, KeyInfo } from "./permissions.ts";
+import type { AnyPermissionSet, DropLast, KeyInfo } from "./permissions.ts";
 import { type RefConvention, typedRefs } from "./refs.ts";
 import { type MongoQuery, mongo } from "./storage/mongo.ts";
 import { type Plan, planOf, type StorageAdapter } from "./storage/plan.ts";
@@ -42,18 +42,11 @@ export type TypesOf<Sets extends readonly AnyPermissionSet[]> =
 // deno-lint-ignore no-explicit-any -- each helper reads one slot of the key description
 type AnyKeyInfo = KeyInfo<any, any, any, any>;
 
-type PathOfKey<T, K extends keyof T> =
-  T[K] extends KeyInfo<
-    infer P,
-    // deno-lint-ignore no-explicit-any -- only the path is read here
-    any,
-    // deno-lint-ignore no-explicit-any -- only the path is read here
-    any,
-    // deno-lint-ignore no-explicit-any -- only the path is read here
-    any
-  >
-    ? P
-    : never;
+type PathOfKey<T, K extends keyof T> = T[K] extends {
+  readonly path: infer P extends Path;
+}
+  ? P
+  : never;
 
 type DocOfKey<T, K extends keyof T> = T[K] extends AnyKeyInfo
   ? T[K]["doc"]
@@ -67,10 +60,6 @@ type ScopableKeys<T> = {
     : never;
 }[keyof T] &
   string;
-
-type DropLast<T extends Path> = T extends readonly [...infer Head, unknown]
-  ? Head
-  : readonly [];
 
 export type CheckOptions = {
   readonly input?: unknown;
