@@ -306,6 +306,10 @@ An entity says how to load one kind of document and how to name it.
 
 - `entity(name, options)` declares a root entity. Its documents are addressed
   by one reference, such as `"workspace:w1"`.
+- **A document is named `type:id` in the database too**: `"workspace:w1"` is its
+  `_id`, not `"w1"` nor an `ObjectId`. With other ids a check refuses, and says
+  so, and `project` throws; `scope.query` alone cannot tell, and shows them. Name
+  documents that way, or declare your own [convention](#reference-convention).
 - `parent.child(name, options)` declares an entity that lives under a parent.
   Its documents are addressed by the path of references from the root, such as
   `["workspace:w1", "document:d1"]`. A child shares the reference convention
@@ -1309,8 +1313,9 @@ Behaviours that are deliberate, and worth knowing before relying on them.
   stored row (a soft-deleted one, another tenant's), `scope.query` cannot know
   it: put the same condition (`{ deletedAt: null }`) in your own query, beside
   the parent link. The same goes for a stored id that no check accepts: one
-  that is not a string, or that ends with `*`. `project` drops an unusable id,
-  but not a row `load` would have hidden: it decides on the row it is given.
+  without a type (`project` throws), of another type or that ends with `*`
+  (`project` drops the row). `project` keeps a row `load` would have hidden: it
+  decides on the row it is given.
 - **A check trusts the rows a relation's `load` returns.** The relation's
   `only` is applied by the storage adapters, so `load` must return only the
   rows `only` describes.

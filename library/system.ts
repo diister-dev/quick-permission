@@ -324,6 +324,17 @@ export function createSystem<
   const isConcrete = (id: unknown): id is string =>
     typeof id === "string" && !refs.isWildcard(id);
 
+  // An id without a type is no slip of one row: the application names its
+  // documents another way, and no typed grant will ever cover one.
+  function untyped(id: unknown, step: EntityModel): string | null {
+    return refs.isOfType(id, step.refType) || refs.typeOf(id) !== undefined
+      ? null
+      : `the id ${JSON.stringify(id)?.slice(0, 80)} has no type: a "${step.name}" is named like "${step.wildcard}", or as the "refs" of its entity says`;
+  }
+
+  const namings = (model: KeyModel, ids: readonly unknown[]): string[] =>
+    ids.flatMap((id, index) => untyped(id, model.path[index]) ?? []);
+
   return {
     ...compiled,
     context(bound) {
@@ -383,7 +394,10 @@ export function createSystem<
             };
           }
           const decision = await decide(model, ids, perCall);
-          if (!decision.ok) return decision;
+          if (!decision.ok) {
+            const reasons = [...decision.reasons, ...namings(model, ids)];
+            return { ok: false, reasons };
+          }
           return {
             ok: true,
             grants: decision.grants,
@@ -427,7 +441,10 @@ export function createSystem<
           }
           const rows = [...parentIds, owner.wildcard];
           const decision = await decide(model, rows);
-          if (!decision.ok) return decision;
+          if (!decision.ok) {
+            const reasons = [...decision.reasons, ...namings(model, parentIds)];
+            return { ok: false, reasons };
+          }
           const read =
             model.read === undefined ? undefined : modelOf(model.read);
           if (decision.lostOnRead !== null && read !== undefined) {
@@ -457,8 +474,12 @@ export function createSystem<
             projection?: { readonly denied: (doc: never) => unknown },
           ): Promise<unknown> => {
             const id = isRecord(doc) ? doc[owner.idField] : undefined;
-            const denied = () =>
-              projection ? projection.denied(doc as never) : null;
+            const denied = () => {
+              const problem = id === undefined ? null : untyped(id, owner);
+              if (problem !== null)
+                throw new Error(`scope(${key}): ${problem}`);
+              return projection ? projection.denied(doc as never) : null;
+            };
             if (!isConcrete(id)) return denied();
             seed(owner, [doc], ...parentIds);
             const row = [...parentIds, id];
