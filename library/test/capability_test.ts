@@ -40,8 +40,7 @@ test("capability query: a where is exposed as the row filter", async () => {
   assertEquals(await ctx.could("roles.read"), true);
   const scope = await ctx.scope("roles.read");
   assert(scope.ok);
-  assertEquals(scope.query.filter, { level: "admin" });
-  assertEquals(scope.query.stages, null);
+  assertEquals(scope.query, { filter: { level: "admin" } });
 });
 
 test("capability query: a grant without constraints answers yes", async () => {

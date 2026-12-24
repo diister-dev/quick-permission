@@ -12,6 +12,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
+import { filterOf } from "./+query.ts";
 
 type NoteDoc = {
   _id: string;
@@ -111,8 +112,7 @@ test("scope: a bulk action gets the same row filter as a list", async () => {
   const ctx = system.context({ subject: { id: "user:9" } });
   const scope = await ctx.scope("notes.update");
   assert(scope.ok);
-  assertEquals(scope.query.filter, { status: "draft" });
-  assertEquals(scope.query.stages, null);
+  assertEquals(scope.query, { filter: { status: "draft" } });
   const allowed = await scope.projectAll(space.all);
   assertEquals(
     allowed.map((doc) => doc._id),
@@ -131,7 +131,7 @@ test("conditions: a field condition becomes a row filter instead of a refusal", 
   assertEquals(await ada.reach("notes.list"), "some");
   const mine = await ada.scope("notes.list");
   assert(mine.ok);
-  assertEquals(mine.query.filter, {
+  assertEquals(filterOf(mine.query), {
     authorId: { $eq: "user:1", $not: { $type: "array" } },
   });
   assertEquals(
@@ -142,7 +142,7 @@ test("conditions: a field condition becomes a row filter instead of a refusal", 
   const bob = system.context({ subject: { id: "user:2" } });
   const editable = await bob.scope("notes.update");
   assert(editable.ok);
-  assertEquals(editable.query.filter, {
+  assertEquals(filterOf(editable.query), {
     readers: { $elemMatch: { $eq: "user:2" } },
   });
   assertEquals(
@@ -538,7 +538,7 @@ test("entity: a reference without a loader adds no document rule and reads nothi
   assertEquals((await ctx.check("modules.read", "module:b")).ok, false);
   const configurable = await ctx.scope("modules.configure");
   assert(configurable.ok);
-  assertEquals(configurable.query.filter, { _id: "module:a" });
+  assertEquals(filterOf(configurable.query), { _id: "module:a" });
   assertEquals(await ctx.reach("modules.configure"), "some");
   assertEquals(ctx.fetchCounters(), {});
 });

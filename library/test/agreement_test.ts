@@ -17,6 +17,7 @@ import {
   typedRefs,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { filterOf } from "./+query.ts";
 
 type Workspace = { _id: string; archived: boolean };
 type Page = {
@@ -137,7 +138,7 @@ test("scope: a grant no list can filter is dropped and reported, the others stay
   const all = contextOf(notes.grant("list", { id: "all", on: ALL }));
   const every = await all.scope("notes.list");
   assert(every.ok);
-  assertEquals(every.query, { filter: {}, stages: null });
+  assertEquals(every.query, { filter: {} });
   assertEquals(every.grants, ["all"]);
   assertEquals(await all.reach("notes.list"), "all");
   assertEquals(rejected, ["partial"]);
@@ -145,7 +146,7 @@ test("scope: a grant no list can filter is dropped and reported, the others stay
   const pinned = contextOf(notes.grant("list", { id: "one", on: "note:b" }));
   const one = await pinned.scope("notes.list");
   assert(one.ok);
-  assertEquals(one.query.filter, { _id: "note:b" });
+  assertEquals(filterOf(one.query), { _id: "note:b" });
   assertEquals(await pinned.reach("notes.list"), "some");
 });
 
@@ -266,7 +267,7 @@ test("scope: rows that are no condition cost their grant, not the list", async (
       on: ["note:b"],
     }).scope("notes.list");
     assert(beside.ok);
-    assertEquals(beside.query.filter, { _id: "note:b" });
+    assertEquals(filterOf(beside.query), { _id: "note:b" });
   }
 });
 
@@ -338,7 +339,7 @@ test("reach: a grant that covers every row is enough, whatever stands beside it"
     assertEquals(await beside.reach("notes.read"), "all");
     const scope = await beside.scope("notes.read");
     assert(scope.ok);
-    assertEquals(scope.query.filter, {});
+    assertEquals(filterOf(scope.query), {});
   }
 
   const parent = contextWith(
@@ -618,7 +619,7 @@ test("grant: a malformed condition on a parent never reaches the parent's list",
     }).context({ subject: { id: "account:ada" } });
     const scope = await ctx.scope("rooms.list");
     assert(scope.ok);
-    return scope.query.filter;
+    return filterOf(scope.query);
   };
   assertEquals(await scopeOf({ n: { $in: "x" } }), { _id: "room:1" });
   assertEquals(await scopeOf({ n: "x" }), {
@@ -644,7 +645,7 @@ test("scope: a pattern reaches the query as it was written", async () => {
     }).context({ subject: { id: "account:ada" } });
     const scope = await ctx.scope("notes.list");
     assert(scope.ok);
-    assertEquals(scope.query, { filter: { text }, stages: null });
+    assertEquals(scope.query, { filter: { text } });
   }
 });
 

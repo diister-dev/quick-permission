@@ -148,20 +148,24 @@ function application() {
     const scope = await ctx.scope("users.list");
     if (!scope.ok) return [];
     const everyone = [...fixture.stores.users.values()];
-    const rows = everyone.filter(compileSpec(scope.query.filter));
+    const rows = everyone.filter(
+      compileSpec("filter" in scope.query ? scope.query.filter : {}),
+    );
     return await scope.projectAll(rows);
   }
 
   async function listParticipants(session: Session, exposition: string) {
     const ctx = system.context({ subject: session });
     const scope = await ctx.scope("expositions.participants.list", exposition);
-    if (!scope.ok) return { stages: null, items: [] };
+    if (!scope.ok) return { stages: undefined, items: [] };
     const inExposition = [...fixture.stores.participants.values()].filter(
       (doc) => doc.expositionId === exposition,
     );
-    const rows = inExposition.filter(compileSpec(scope.query.filter));
+    const rows = inExposition.filter(
+      compileSpec("filter" in scope.query ? scope.query.filter : {}),
+    );
     return {
-      stages: scope.query.stages,
+      stages: "stages" in scope.query ? scope.query.stages : undefined,
       items: await scope.projectAll(rows),
     };
   }
@@ -222,7 +226,7 @@ test("scenario: an organizer runs one exposition and sees nothing of the next", 
   const ctx = app.system.context({ subject: session });
 
   const mine = await app.listParticipants(session, "exposition:1");
-  assertEquals(mine.stages, null);
+  assertEquals(mine.stages, undefined);
   assertEquals(
     mine.items.map((doc) => doc._id),
     ["participant:p1", "participant:p2"],

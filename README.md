@@ -428,7 +428,7 @@ console.log((await bob.check("workspaces.documents.update", W1, "document:d1", e
 // false
 const editable = await bob.scope("workspaces.documents.update", W1);
 console.log(editable.ok && editable.query);
-// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
 ```
 
 **Ownership** (`belongsTo`) says what an entity belongs to. It is read only by
@@ -726,8 +726,8 @@ console.log(await reader.ask("workspaces.documents.read", [W1, "document:d2"]));
 
 const page = await reader.scope("workspaces.documents.list", W1);
 if (page.ok) {
-  console.log(page.grants, page.query.filter);
-  // ["own"] { authorId: { $eq: "account:bob", $not: { $type: "array" } } }
+  console.log(page.grants, page.query);
+  // ["own"] { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
   const docs = [...db.documents.values()].filter((doc) => doc.workspaceId === W1);
   reader.seed(document, docs, W1);
   console.log(await page.projectAll(docs));
@@ -846,15 +846,15 @@ an optional `where` on the entity and an optional `through`: a list of
 `{ relation, where }` steps, each meaning "one joined row of this relation
 holds this condition". An alternative with neither opens the whole list.
 
-**`mongo(options)`** returns `{ filter, stages }`:
+**`mongo(options)`** returns `{ filter }` or `{ stages }`, never both:
 
-- without a relation, `stages` is `null` and `filter` is the whole answer:
-  `collection.find(filter)`;
-- with a relation, `stages` is the pipeline: a first `$match` on the entity
-  when every alternative has a condition on it, one `$lookup` per relation,
-  then a `$match` that keeps each alternative's conditions together. Run
-  `collection.aggregate(stages)`. `filter` is then only the pre-filter already
-  inside the pipeline.
+- without a relation, `{ filter }`: `collection.find(filter)`;
+- with a relation, `{ stages }`, the pipeline: a first `$match` on the entity
+  (empty when an alternative has no condition on it), one `$lookup` per
+  relation, then a `$match` that keeps each alternative's conditions together.
+  Run `collection.aggregate(stages)`. There is no `filter` then: a query
+  without the joins would show too much. The first stage only saves work; the
+  last one makes the list exact.
 
 A relation without `foreignCollection` joins the entity's own collection. Its
 `$lookup` reads `from: "<self>"`: replace the placeholder with the name of the
@@ -872,7 +872,7 @@ async function listDocuments(collection: Collection, subjectId: string) {
   if (!scope.ok) return [];
   const inWorkspace = { workspaceId: W1 };
   const rows =
-    scope.query.stages === null
+    "filter" in scope.query
       ? await collection.find({ $and: [inWorkspace, scope.query.filter] }).toArray()
       : await collection.aggregate([{ $match: inWorkspace }, ...scope.query.stages]).toArray();
   return scope.projectAll(rows as unknown as Document[]);
@@ -898,9 +898,10 @@ held.set("account:guest", [
 ]);
 const guest = system.context({ subject: { id: "account:guest" } });
 const shared = await guest.scope("workspaces.documents.list", W1);
-if (shared.ok) {
+if (shared.ok && "stages" in shared.query) {
   console.log(JSON.stringify(shared.query.stages));
-  // [{"$lookup":{"from":"links","localField":"_id","foreignField":"documentId",
+  // [{"$match":{}},
+  //  {"$lookup":{"from":"links","localField":"_id","foreignField":"documentId",
   //   "pipeline":[{"$match":{"kind":"share"}}],"as":"_links_of_document"}},
   //  {"$match":{"_links_of_document":{"$elemMatch":{"kind":"share","audience":"public"}}}}]
   const keeps = memory().compile(shared.plan);
@@ -1299,9 +1300,6 @@ Behaviours that are deliberate, and worth knowing before relying on them.
 - **`scope.query` does not add the parent link.** It restricts rows by what
   the grants say. The filter on the parents the scope was asked for
   (`{ workspaceId }`) stays in the caller's own query.
-- **With `stages`, `filter` is only a first cut.** When a plan goes through a
-  relation, the last `$match` of `stages` is what makes the list exact. Running
-  `filter` alone would show too much.
 - **A list reads the collection, a check reads `load`.** When `load` hides a
   stored row (a soft-deleted one, another tenant's), `scope.query` cannot know
   it: put the same condition (`{ deletedAt: null }`) in your own query, beside

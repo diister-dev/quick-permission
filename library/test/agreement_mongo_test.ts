@@ -18,6 +18,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { filterOf } from "./+query.ts";
 
 const MONGO_URL =
   process.env.MONGO_URL ?? "mongodb://localhost:27017/?directConnection=true";
@@ -477,7 +478,9 @@ test(
                 .collection<Row>("documents")
                 .aggregate<Row>([
                   { $match: { spaceId } },
-                  ...(scope.query.stages ?? [{ $match: scope.query.filter }]),
+                  ...("stages" in scope.query
+                    ? scope.query.stages
+                    : [{ $match: scope.query.filter }]),
                 ])
                 .toArray()
             : [];
@@ -580,7 +583,7 @@ test(
         assert(scope.ok);
         const listed = await db
           .collection<Row>("docs")
-          .find(scope.query.filter)
+          .find(filterOf(scope.query))
           .toArray();
         const label = JSON.stringify(where);
         assertEquals(
@@ -668,7 +671,7 @@ test(
         assert(scope.ok, label);
         const rows = await db
           .collection<Row>("docs")
-          .find(scope.query.filter)
+          .find(filterOf(scope.query))
           .toArray();
         assertEquals(
           rows.map((row) => row._id),
@@ -707,7 +710,7 @@ test(
         if (!scope.ok) return null;
         const rows = await db
           .collection<Row>("docs")
-          .find(scope.query.filter)
+          .find(filterOf(scope.query))
           .toArray();
         return rows.map((row) => row._id);
       };
@@ -762,7 +765,7 @@ test(
         assert(scope.ok);
         const listed = await db
           .collection<Row>("people")
-          .find(scope.query.filter)
+          .find(filterOf(scope.query))
           .toArray();
         const inMemory = memory().compile(scope.plan);
         assertEquals(checked, [...expected[name]]);

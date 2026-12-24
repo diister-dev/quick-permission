@@ -10,6 +10,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals, assertThrows } from "./+assert.ts";
+import { filterOf, stagesOf } from "./+query.ts";
 import { createFixture } from "./+fixture.ts";
 
 function setup(grants: (fixture: ReturnType<typeof createFixture>) => Grant[]) {
@@ -66,8 +67,7 @@ test("scope: a list grant on one user restricts the rows to that user", async ()
   ]);
   const scope = await ctx.scope("users.list");
   assert(scope.ok);
-  assertEquals(scope.query.filter, { _id: "user:1" });
-  assertEquals(scope.query.stages, null);
+  assertEquals(filterOf(scope.query), { _id: "user:1" });
   const everyone = [...fixture.stores.users.values()];
   const visible = await scope.projectAll(everyone);
   assertEquals(
@@ -80,8 +80,7 @@ test("scope: an unrestricted grant says so explicitly", async () => {
   const { ctx } = setup(({ sets }) => [sets.users.grant("list", { on: ALL })]);
   const scope = await ctx.scope("users.list");
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, null);
+  assertEquals(filterOf(scope.query), {});
 });
 
 test("scope: row filters of several grants are alternatives", async () => {
@@ -91,10 +90,9 @@ test("scope: row filters of several grants are alternatives", async () => {
   ]);
   const scope = await ctx.scope("users.list");
   assert(scope.ok);
-  assertEquals(scope.query.filter, {
+  assertEquals(filterOf(scope.query), {
     $or: [{ tenant: "t1" }, { _id: "user:2" }],
   });
-  assertEquals(scope.query.stages, null);
 });
 
 test("scope: a denied row is dropped, or replaced only on request", async () => {
@@ -344,9 +342,7 @@ test("relations: a joined constraint filters lists and single reads alike", asyn
     "exposition:1",
   );
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assert(scope.query.stages);
-  assertEquals(scope.query.stages.length, 2);
+  assertEquals(stagesOf(scope.query).length, 3);
   const page = [...fixture.stores.participants.values()].filter(
     (doc) => doc.expositionId === "exposition:1",
   );

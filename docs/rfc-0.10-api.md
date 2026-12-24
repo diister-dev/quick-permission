@@ -253,14 +253,14 @@ This is stricter than 0.9, which merged the conditions on the entity across gran
 
 Shipped in 0.10.0:
 
-- `mongo()`: returns `{ filter, stages }`. Without a relation, `stages` is `null` and `filter` is the whole answer. With one, `stages` is a first `$match` on the entity when every alternative has one, the `$lookup` stages, then the exact `$match`.
+- `mongo()`: returns `{ filter }` or `{ stages }`, never both. Without a relation, `filter` is the whole answer. With one, `stages` is a first `$match` on the entity (empty when an alternative has no condition on it), the `$lookup` stages, then the exact `$match`.
 - `memory()`: returns a predicate `(doc, related?) => boolean`, where `related(relation)` gives the joined rows of a document. Without it, an alternative that goes through a relation never holds. Used by the tests and for small data sets, and proves the interface with a second real implementation.
 
 No SQL adapter in this version: it would not be verified. The interface is documented so one can be written.
 
 `scope.query` is the adapter's output. `scope.plan` stays available for whoever wants to translate it themselves.
 
-Two things the caller keeps in hand. The query restricts rows by what the grants say; it does not add the link to the parents the scope was asked for, which the caller's own query already carries. And when `stages` is set, `filter` is only a first cut that the last `$match` completes: running `filter` alone would show too much.
+One thing the caller keeps in hand. The query restricts rows by what the grants say; it does not add the link to the parents the scope was asked for, which the caller's own query already carries.
 
 ## 9. Custom rules
 

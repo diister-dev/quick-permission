@@ -9,6 +9,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { stagesOf } from "./+query.ts";
 
 type ExpoDoc = { readonly _id: string; readonly entreprise: string };
 type Row = Readonly<Record<string, unknown>>;
@@ -133,8 +134,8 @@ test("edge: grant rejected by a parent condition does NOT disable the relation f
   );
 
   assert(scope.ok, "the related grant alone is sufficient");
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     MEMBERSHIPS_LOOKUP,
     {
       $match: {
@@ -176,11 +177,7 @@ test("edge: grant truly open (rules all pass, no relation condition) DOES trigge
   );
 
   assert(scope.ok);
-  assertEquals(
-    scope.query,
-    { filter: {}, stages: null },
-    "any-wins should disable stages",
-  );
+  assertEquals(scope.query, { filter: {} }, "any-wins should disable stages");
   assertEquals(scope.grants.length, 2, "both grants matched");
 });
 
@@ -222,8 +219,8 @@ test("edge: relation and parent condition in the same grant both work together",
   );
 
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     MEMBERSHIPS_LOOKUP,
     {
       $match: {
@@ -301,8 +298,8 @@ test("edge: chained relation, the intermediate lookup is emitted even beside a r
 
   assert(scope.ok);
   assertEquals(scope.grants, ["g-chained-indirect"]);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     {
       $lookup: {
         from: "users",

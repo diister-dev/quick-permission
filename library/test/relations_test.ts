@@ -9,6 +9,7 @@ import {
   permissions,
 } from "../mod.ts";
 import { assert, assertEquals } from "./+assert.ts";
+import { stagesOf } from "./+query.ts";
 
 type Row = Readonly<Record<string, unknown>>;
 
@@ -168,8 +169,8 @@ test("relation: case A, self-lookup, single grant", async () => {
   );
 
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     {
       $lookup: {
         from: "<self>",
@@ -214,7 +215,8 @@ test("relation: case A, self-lookup, two grants give a cross-grant $or", async (
   );
 
   assert(scope.ok);
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     {
       $lookup: {
         from: "<self>",
@@ -270,8 +272,8 @@ test("relation: case D, cross-collection lookup (foreignCollection)", async () =
   );
 
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     {
       $lookup: {
         from: "users",
@@ -316,8 +318,8 @@ test("relation: case B, two-level chain joins the intermediate relation first", 
   );
 
   assert(scope.ok);
-  assertEquals(scope.query.filter, {});
-  assertEquals(scope.query.stages, [
+  assertEquals(stagesOf(scope.query), [
+    { $match: {} },
     {
       $lookup: {
         from: "users",
@@ -374,7 +376,7 @@ test("relation: no relation used gives a plain filter and no stages", async () =
   assertEquals((await ctx.check("users.read", "user:lucas")).ok, true);
   const scope = await ctx.scope("users.list");
   assert(scope.ok);
-  assertEquals(scope.query, { filter: { role: "admin" }, stages: null });
+  assertEquals(scope.query, { filter: { role: "admin" } });
 });
 
 test("relation: declared but referenced by no grant gives no stages", async () => {
@@ -389,7 +391,7 @@ test("relation: declared but referenced by no grant gives no stages", async () =
   );
 
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {}, stages: null });
+  assertEquals(scope.query, { filter: {} });
 });
 
 test("relation: any-wins, an open grant beside a related grant gives no stages", async () => {
@@ -409,7 +411,7 @@ test("relation: any-wins, an open grant beside a related grant gives no stages",
   );
 
   assert(scope.ok);
-  assertEquals(scope.query, { filter: {}, stages: null });
+  assertEquals(scope.query, { filter: {} });
 });
 
 test("relation: the declared static part is forced into the $elemMatch even when the grant omits it", async () => {
@@ -429,7 +431,7 @@ test("relation: the declared static part is forced into the $elemMatch even when
 
   assert(scope.ok);
   assertEquals(
-    elemMatchOf(scope.query.stages?.at(-1), "_memberships_of_participant")
+    elemMatchOf(stagesOf(scope.query).at(-1), "_memberships_of_participant")
       ?._type,
     "org_membership",
   );

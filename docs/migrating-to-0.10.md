@@ -399,12 +399,12 @@ held.set("account:bob", [documents.grant("list", { on: [W1, ALL], when: ["author
 const ctx = system.context({ subject: { id: "account:bob" } });
 const scope = await ctx.scope("workspaces.documents.list", W1);
 console.log(scope.ok && scope.query);
-// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } }, stages: null }
+// { filter: { authorId: { $eq: "account:bob", $not: { $type: "array" } } } }
 ```
 
 `check` with a wildcard id returns `ok: false` and names `could`, `reach` and
-`scope`. With `stages` set, run `collection.aggregate(stages)`; `filter` is
-then only the first `$match` of the pipeline. The query keeps the rows within
+`scope`. The query holds `filter` or `stages`, never both: with `stages`, run
+`collection.aggregate(stages)`. The query keeps the rows within
 the parents you named, but selecting the children of those parents (here
 `workspaceId: "workspace:w1"`) is your job.
 
@@ -414,8 +414,8 @@ the parents you named, but selecting the children of those parents (here
 the conditions on the document across grants, and the joined conditions
 across grants, separately: a row matching the document condition of one grant
 and the joined condition of another passed the filter. 0.10 keeps each
-grant's conditions in one alternative. The pipeline now starts with a
-`$match` only when every alternative has a condition on the document, and
+grant's conditions in one alternative. The pipeline always starts with a
+`$match`, empty when an alternative has no condition on the document, and
 ends with one `$match` that is an `$or` of the alternatives.
 What to do: run `stages` as given, never edit them; update tests that compare
 pipelines; replace the `"<self>"` placeholder of same-collection lookups, or
